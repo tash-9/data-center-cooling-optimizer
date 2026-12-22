@@ -1,6 +1,5 @@
-# Architecture notes (Weeks 1–3)
+# Architecture notes
 
-Living document for the Group 13 cooling system. The mid-term case study is the baseline.
 
 ## Layers
 
