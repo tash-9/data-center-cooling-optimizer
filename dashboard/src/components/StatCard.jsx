@@ -1,0 +1,9 @@
+export default function StatCard({ label, value, hint }) {
+  return (
+    <article className="card">
+      <p className="label">{label}</p>
+      <p className="value">{value}</p>
+      {hint ? <p className="hint">{hint}</p> : null}
+    </article>
+  );
+}
