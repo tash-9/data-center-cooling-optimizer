@@ -24,6 +24,10 @@ class ReadingRepository(ABC):
         ...
 
     @abstractmethod
+    def latest_for_node(self, node_id: str, limit: int = 50) -> list[SensorReading]:
+        ...
+
+    @abstractmethod
     def count(self) -> int:
         ...
 

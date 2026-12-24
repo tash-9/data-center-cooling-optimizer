@@ -17,8 +17,8 @@ class MonitoringService:
     def recent(self, limit: int = 50) -> list[SensorReading]:
         return self._readings.latest(limit)
 
-    def temperatures(self, limit: int = 30) -> list[float]:
-        return [item.temperature_c for item in self._readings.latest(limit)]
+    def temperatures(self, node_id: str, limit: int = 30) -> list[float]:
+        return [item.temperature_c for item in self._readings.latest_for_node(node_id, limit)]
 
     def count(self) -> int:
         return self._readings.count()

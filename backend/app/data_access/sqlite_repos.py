@@ -70,6 +70,24 @@ class SqliteReadingRepository(ReadingRepository):
         ]
         return list(reversed(readings))
 
+    def latest_for_node(self, node_id: str, limit: int = 50) -> list[SensorReading]:
+        rows = self.db.conn.execute(
+            "SELECT * FROM readings WHERE node_id = ? ORDER BY recorded_at DESC LIMIT ?",
+            (node_id, limit),
+        ).fetchall()
+        readings = [
+            SensorReading(
+                reading_id=row["reading_id"],
+                node_id=row["node_id"],
+                temperature_c=row["temperature_c"],
+                humidity_pct=row["humidity_pct"],
+                workload_pct=row["workload_pct"],
+                recorded_at=_parse_dt(row["recorded_at"]),
+            )
+            for row in rows
+        ]
+        return list(reversed(readings))
+
     def count(self) -> int:
         row = self.db.conn.execute("SELECT COUNT(*) AS n FROM readings").fetchone()
         return int(row["n"])

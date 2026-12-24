@@ -1,6 +1,5 @@
-# Architecture notes (Weeks 1–3)
+# Architecture notes
 
-Living document for the Group 13 cooling system. The mid-term case study is the baseline.
 
 ## Layers
 
@@ -37,7 +36,7 @@ Dependencies point downward only. `backend/tests/test_layering.py` fails if an i
 
 ## ADR-001 — Layered modular monolith
 
-Accepted in the mid-term report. One FastAPI app, six modules, MQTT between edge and cloud. Microservices stay deferred.
+One FastAPI app, six modules, MQTT between edge and cloud. Microservices stay deferred.
 
 ## ADR-002 — CAP per data type
 

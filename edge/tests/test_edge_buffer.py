@@ -1,3 +1,5 @@
+import paho.mqtt.client as mqtt
+
 from buffer.in_memory_buffer import InMemoryBuffer
 from buffer.sqlite_buffer import SQLiteBuffer
 from edge_service import EdgeService
@@ -50,6 +52,39 @@ def test_mqtt_manager_is_singleton():
     first = MqttConnectionManager.get_instance()
     second = MqttConnectionManager.get_instance()
     assert first is second
+    MqttConnectionManager.reset_for_testing()
+
+
+def test_reconnect_reuses_one_mqtt_client(monkeypatch):
+    created = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            created.append(self)
+            self.loop_starts = 0
+            self.loop_stops = 0
+
+        def connect(self, host, port, keepalive=30) -> None:
+            return None
+
+        def loop_start(self) -> None:
+            self.loop_starts += 1
+
+        def loop_stop(self) -> None:
+            self.loop_stops += 1
+
+        def disconnect(self) -> None:
+            return None
+
+    monkeypatch.setattr(mqtt, "Client", FakeClient)
+    MqttConnectionManager.reset_for_testing()
+    manager = MqttConnectionManager.get_instance()
+    assert manager.connect("localhost", 1883, client_id="edge-1") is True
+    assert manager.connect("localhost", 1883, client_id="edge-1") is True
+    assert manager.connect("localhost", 1883, client_id="edge-1") is True
+    assert len(created) == 1
+    assert created[0].loop_starts == 3
+    assert created[0].loop_stops == 2
     MqttConnectionManager.reset_for_testing()
 
 

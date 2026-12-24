@@ -12,10 +12,10 @@ def _auth_client():
     return client, {"Authorization": f"Bearer {token}"}, container
 
 
-def _reading(reading_id: str, temperature: float) -> dict:
+def _reading(reading_id: str, temperature: float, node_id: str = "edge-1") -> dict:
     return {
         "reading_id": reading_id,
-        "node_id": "edge-1",
+        "node_id": node_id,
         "temperature_c": temperature,
         "humidity_pct": 45,
         "workload_pct": 50,
@@ -61,3 +61,13 @@ def test_report_is_built_after_readings():
     assert report["summary"]
     assert "temperature" in report["charts"]
     assert report["body"]["reading_count"] == 1
+
+
+def test_forecast_history_is_filtered_by_node():
+    client, headers, container = _auth_client()
+    client.post("/readings", headers=headers, json=_reading("n1-a", 24.0, "edge-1"))
+    client.post("/readings", headers=headers, json=_reading("n2-a", 40.0, "edge-2"))
+    client.post("/readings", headers=headers, json=_reading("n1-b", 24.2, "edge-1"))
+    client.post("/readings", headers=headers, json=_reading("n2-b", 41.0, "edge-2"))
+    assert container.monitoring.temperatures("edge-1") == [24.0, 24.2]
+    assert container.monitoring.temperatures("edge-2") == [40.0, 41.0]

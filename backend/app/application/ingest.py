@@ -41,7 +41,7 @@ class ProcessReadingUseCase:
         stored = self._monitoring.ingest(reading)
         if not stored:
             return IngestResult(stored=False, duplicate=True)
-        history = self._monitoring.temperatures()
+        history = self._monitoring.temperatures(reading.node_id)
         prediction = self._prediction.forecast(reading, history)
         anomaly = self._anomaly.inspect(reading, prediction)
         recommendation = self._recommendation.suggest(reading, prediction, anomaly)

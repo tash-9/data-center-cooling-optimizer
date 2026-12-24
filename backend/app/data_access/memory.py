@@ -40,6 +40,10 @@ class InMemoryReadingRepository(ReadingRepository):
         ids = self._order[-limit:]
         return [self._rows[i] for i in ids]
 
+    def latest_for_node(self, node_id: str, limit: int = 50) -> list[SensorReading]:
+        ids = [reading_id for reading_id in self._order if self._rows[reading_id].node_id == node_id]
+        return [self._rows[reading_id] for reading_id in ids[-limit:]]
+
     def count(self) -> int:
         return len(self._rows)
 

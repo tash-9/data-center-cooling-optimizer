@@ -5,6 +5,12 @@ services:
       - "1883:1883"
     volumes:
       - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+    healthcheck:
+      test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-p", "1883", "-t", "healthcheck/ping", "-m", "ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 3s
 
   backend:
     build:
@@ -24,7 +30,8 @@ services:
     volumes:
       - backend-data:/data
     depends_on:
-      - mosquitto
+      mosquitto:
+        condition: service_healthy
 
   edge:
     build: ./edge
@@ -38,8 +45,10 @@ services:
     volumes:
       - edge-data:/data
     depends_on:
-      - mosquitto
-      - backend
+      mosquitto:
+        condition: service_healthy
+      backend:
+        condition: service_started
 
   dashboard:
     build: ./dashboard
