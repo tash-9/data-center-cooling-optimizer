@@ -1,6 +1,9 @@
-FROM python:3.12-slim
+FROM node:22-alpine
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY . .
-CMD ["python", "main.py"]
+COPY package.json package-lock.json* ./
+RUN npm install
+COPY tsconfig.json ./
+COPY src ./src
+COPY test ./test
+RUN npm run build
+CMD ["node", "dist/src/main.js"]

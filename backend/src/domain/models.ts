@@ -1,0 +1,139 @@
+export interface SensorReading {
+  readingId: string;
+  nodeId: string;
+  temperatureC: number;
+  humidityPct: number;
+  workloadPct: number;
+  recordedAt: Date;
+}
+
+function requiredText(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(`${field} is required`);
+  }
+  return value;
+}
+
+function requiredFinite(value: unknown, field: string): number {
+  const number =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(number)) {
+    throw new Error(`${field} must be a finite number`);
+  }
+  return number;
+}
+
+export function parseReading(body: Record<string, unknown>): SensorReading {
+  let recordedAt = new Date();
+  if (body.recorded_at !== undefined && body.recorded_at !== null && body.recorded_at !== "") {
+    recordedAt = new Date(String(body.recorded_at));
+  }
+  const reading: SensorReading = {
+    readingId: requiredText(body.reading_id, "reading_id"),
+    nodeId: requiredText(body.node_id, "node_id"),
+    temperatureC: requiredFinite(body.temperature_c, "temperature_c"),
+    humidityPct: requiredFinite(body.humidity_pct, "humidity_pct"),
+    workloadPct: requiredFinite(body.workload_pct, "workload_pct"),
+    recordedAt,
+  };
+  validateReading(reading);
+  return reading;
+}
+
+export function validateReading(reading: SensorReading): void {
+  if (!reading.readingId || !reading.nodeId) {
+    throw new Error("reading_id and node_id are required");
+  }
+  if (!Number.isFinite(reading.temperatureC) || reading.temperatureC < -20 || reading.temperatureC > 80) {
+    throw new Error("temperature_c is out of range");
+  }
+  if (!Number.isFinite(reading.humidityPct) || reading.humidityPct < 0 || reading.humidityPct > 100) {
+    throw new Error("humidity_pct is out of range");
+  }
+  if (!Number.isFinite(reading.workloadPct) || reading.workloadPct < 0 || reading.workloadPct > 100) {
+    throw new Error("workload_pct is out of range");
+  }
+  if (!(reading.recordedAt instanceof Date) || Number.isNaN(reading.recordedAt.getTime())) {
+    throw new Error("recorded_at is invalid");
+  }
+}
+
+export function parseHours(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 1;
+  const hours = Number(value);
+  if (!Number.isFinite(hours) || hours <= 0) {
+    throw new Error("hours must be a positive number");
+  }
+  return hours;
+}
+
+export function validateThresholds(limits: Thresholds): void {
+  const values = [limits.tempWarnC, limits.tempCritC, limits.humidityWarnPct];
+  if (!values.every((value) => Number.isFinite(value) && value > 0)) {
+    throw new Error("thresholds must be positive numbers");
+  }
+  if (limits.tempWarnC >= limits.tempCritC) {
+    throw new Error("temp_warn_c must be below temp_crit_c");
+  }
+  if (limits.humidityWarnPct > 100) {
+    throw new Error("humidity_warn_pct is out of range");
+  }
+}
+
+export interface Prediction {
+  readingId: string;
+  predictedTempC: number;
+  horizonMinutes: number;
+  modelName: string;
+  createdAt: Date;
+}
+
+export interface Anomaly {
+  readingId: string;
+  kind: string;
+  severity: string;
+  message: string;
+  createdAt: Date;
+}
+
+export interface Recommendation {
+  readingId: string;
+  action: string;
+  reason: string;
+  createdAt: Date;
+}
+
+export interface Alert {
+  alertId: string;
+  readingId: string;
+  severity: string;
+  message: string;
+  createdAt: Date;
+}
+
+export interface Thresholds {
+  tempWarnC: number;
+  tempCritC: number;
+  humidityWarnPct: number;
+}
+
+export interface User {
+  username: string;
+  passwordHash: string;
+  role: string;
+}
+
+export interface Report {
+  title: string;
+  periodStart: Date;
+  periodEnd: Date;
+  charts: string[];
+  summary: string;
+  fmt: string;
+  generatedAt: Date;
+  body: Record<string, unknown>;
+}

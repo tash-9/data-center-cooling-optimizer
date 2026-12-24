@@ -22,11 +22,14 @@ services:
       STORAGE: sqlite
       SQLITE_PATH: /data/cooling.db
       PREDICTION_MODEL: linear
+      PYTHON_BIN: python3
       MQTT_ENABLED: "true"
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
       MQTT_TOPIC: datacenter/room1/readings
       TOKEN_SECRET: compose-secret
+      HOST: "0.0.0.0"
+      PORT: "8000"
     volumes:
       - backend-data:/data
     depends_on:

@@ -1,0 +1,34 @@
+from ml.factory.prediction_creator import (
+    LinearRegressionPredictionService,
+    RandomForestPredictionService,
+    creator_from_config,
+)
+from ml.models.linear_regression_predictor import LinearRegressionPredictor
+from ml.models.random_forest_predictor import RandomForestPredictor
+from ml.models.temperature_predictor import TemperaturePredictor
+
+
+def test_factory_method_picks_sklearn_model_from_config() -> None:
+    linear = creator_from_config("linear")
+    forest = creator_from_config("forest")
+    assert isinstance(linear, LinearRegressionPredictionService)
+    assert isinstance(forest, RandomForestPredictionService)
+    history = [24.0, 24.2, 24.4, 24.5]
+    assert isinstance(linear.forecast(history), float)
+    assert linear.model_name == "linear"
+    assert forest.model_name == "forest"
+
+
+def test_predictors_share_the_temperature_interface() -> None:
+    linear = LinearRegressionPredictor()
+    forest = RandomForestPredictor()
+    assert isinstance(linear, TemperaturePredictor)
+    assert isinstance(forest, TemperaturePredictor)
+    history = [24.0, 24.1, 24.3, 24.4]
+    assert 20.0 <= linear.predict_next_15_min(history) <= 30.0
+    assert 20.0 <= forest.predict_next_15_min(history) <= 30.0
+
+
+def test_linear_forecast_stays_near_latest_reading_after_a_spike() -> None:
+    forecast = LinearRegressionPredictor().predict_next_15_min([24.2, 33.4])
+    assert 29.4 <= forecast <= 37.4

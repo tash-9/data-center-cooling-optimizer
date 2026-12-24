@@ -2,24 +2,25 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from .linear_regression_predictor import LinearRegressionPredictor
-from .temperature_predictor import TemperaturePredictor
+import joblib
+
+from ml.models.features import clamp_forecast, feature_row
+from ml.models.temperature_predictor import TemperaturePredictor
+from ml.training import FOREST_PATH, ensure_artifacts
 
 
 class RandomForestPredictor(TemperaturePredictor):
-    """Week 1-3 stand-in forest: average of linear fits on sliding windows.
-
-    The public interface stays TemperaturePredictor, so a later sklearn model can
-    replace this class without changing PredictionService.
-    """
-
     name = "forest"
+
+    def __init__(self) -> None:
+        ensure_artifacts()
+        self._model = joblib.load(FOREST_PATH)
 
     def predict_next_15_min(self, temperatures: Sequence[float]) -> float:
         values = list(temperatures)
-        if len(values) < 3:
-            return LinearRegressionPredictor().predict_next_15_min(values)
-
-        windows = [values[i:] for i in range(0, min(3, len(values) - 1))]
-        forecasts = [LinearRegressionPredictor().predict_next_15_min(window) for window in windows]
-        return round(sum(forecasts) / len(forecasts), 2)
+        if not values:
+            return 0.0
+        if len(values) == 1:
+            return round(float(values[0]), 2)
+        forecast = float(self._model.predict([feature_row(values)])[0])
+        return clamp_forecast(forecast, values)

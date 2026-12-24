@@ -1,0 +1,154 @@
+import { Express, Response } from "express";
+import { Container } from "../composition/container";
+import { createToken, verifyPassword } from "../core/security";
+import { parseHours, parseReading, SensorReading, validateThresholds } from "../domain/models";
+import { VERSION } from "../version";
+import { AuthedRequest, requireAdmin, requireUser } from "./auth";
+
+function readingPayload(item: SensorReading) {
+  return {
+    reading_id: item.readingId,
+    node_id: item.nodeId,
+    temperature_c: item.temperatureC,
+    humidity_pct: item.humidityPct,
+    workload_pct: item.workloadPct,
+    recorded_at: item.recordedAt.toISOString(),
+  };
+}
+
+export function createApp(app: Express, container: Container): void {
+  app.use((req, _res, next) => {
+    (req as AuthedRequest).container = container;
+    next();
+  });
+
+  app.post("/auth/login", (req, res) => {
+    const user = container.users.find(String(req.body.username ?? ""));
+    if (!user || !verifyPassword(String(req.body.password ?? ""), user.passwordHash)) {
+      res.status(401).json({ detail: "invalid credentials" });
+      return;
+    }
+    res.json({
+      token: createToken(user.username, user.role, container.config.tokenSecret),
+      role: user.role,
+      username: user.username,
+    });
+  });
+
+  app.get("/health", (_req, res) => {
+    res.json({ status: "ok", version: VERSION });
+  });
+
+  app.use(requireUser);
+
+  app.post("/readings", async (req: AuthedRequest, res: Response) => {
+    try {
+      const result = await container.ingest.execute(parseReading(req.body as Record<string, unknown>));
+      res.json({
+        stored: result.stored,
+        duplicate: result.duplicate,
+        prediction: result.prediction
+          ? {
+              predicted_temp_c: result.prediction.predictedTempC,
+              model_name: result.prediction.modelName,
+              horizon_minutes: result.prediction.horizonMinutes,
+            }
+          : null,
+        anomaly: result.anomaly
+          ? { kind: result.anomaly.kind, severity: result.anomaly.severity, message: result.anomaly.message }
+          : null,
+        recommendation: result.recommendation
+          ? { action: result.recommendation.action, reason: result.recommendation.reason }
+          : null,
+        alert: result.alert
+          ? {
+              alert_id: result.alert.alertId,
+              severity: result.alert.severity,
+              message: result.alert.message,
+            }
+          : null,
+      });
+    } catch (error) {
+      res.status(400).json({ detail: error instanceof Error ? error.message : "invalid reading" });
+    }
+  });
+
+  app.get("/readings", (req: AuthedRequest, res: Response) => {
+    const limit = Number(req.query.limit ?? 50);
+    const prediction = container.prediction.latest();
+    const recommendation = container.recommendation.latest();
+    res.json({
+      count: container.monitoring.count(),
+      readings: container.monitoring.recent(Number.isFinite(limit) && limit > 0 ? limit : 50).map(readingPayload),
+      latest_prediction: prediction
+        ? {
+            predicted_temp_c: prediction.predictedTempC,
+            model_name: prediction.modelName,
+            horizon_minutes: prediction.horizonMinutes,
+          }
+        : null,
+      latest_recommendation: recommendation
+        ? { action: recommendation.action, reason: recommendation.reason }
+        : null,
+    });
+  });
+
+  app.get("/thresholds", (_req: AuthedRequest, res: Response) => {
+    const limits = container.thresholds.get();
+    res.json({
+      temp_warn_c: limits.tempWarnC,
+      temp_crit_c: limits.tempCritC,
+      humidity_warn_pct: limits.humidityWarnPct,
+    });
+  });
+
+  app.put("/thresholds", requireAdmin, (req: AuthedRequest, res: Response) => {
+    try {
+      const limits = {
+        tempWarnC: Number(req.body.temp_warn_c),
+        tempCritC: Number(req.body.temp_crit_c),
+        humidityWarnPct: Number(req.body.humidity_warn_pct),
+      };
+      validateThresholds(limits);
+      container.thresholds.save(limits);
+      res.json({
+        temp_warn_c: limits.tempWarnC,
+        temp_crit_c: limits.tempCritC,
+        humidity_warn_pct: limits.humidityWarnPct,
+      });
+    } catch (error) {
+      res.status(400).json({ detail: error instanceof Error ? error.message : "invalid thresholds" });
+    }
+  });
+
+  app.get("/alerts", (req: AuthedRequest, res: Response) => {
+    const limit = Number(req.query.limit ?? 50);
+    res.json({
+      alerts: container.alerts.recent(Number.isFinite(limit) && limit > 0 ? limit : 50).map((item) => ({
+        alert_id: item.alertId,
+        reading_id: item.readingId,
+        severity: item.severity,
+        message: item.message,
+        created_at: item.createdAt.toISOString(),
+      })),
+    });
+  });
+
+  app.get("/reports", (req: AuthedRequest, res: Response) => {
+    try {
+      const report = container.reporting.buildReport(parseHours(req.query.hours), String(req.query.fmt ?? "json"));
+      res.json({
+        title: report.title,
+        period_start: report.periodStart.toISOString(),
+        period_end: report.periodEnd.toISOString(),
+        charts: report.charts,
+        summary: report.summary,
+        format: report.fmt,
+        generated_at: report.generatedAt.toISOString(),
+        body: report.body,
+      });
+    } catch (error) {
+      res.status(400).json({ detail: error instanceof Error ? error.message : "invalid report request" });
+    }
+  });
+}
