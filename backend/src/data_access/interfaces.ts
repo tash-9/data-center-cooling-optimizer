@@ -33,6 +33,8 @@ export interface RecommendationRepository {
 export interface AlertRepository {
   save(alert: Alert): void;
   latest(limit?: number): Alert[];
+  get(alertId: string): Alert | null;
+  update(alert: Alert): void;
 }
 
 export interface ThresholdRepository {
@@ -43,8 +45,4 @@ export interface ThresholdRepository {
 export interface UserRepository {
   find(username: string): User | null;
   save(user: User): void;
-}
-
-export interface AlertNotifier {
-  notify(alert: Alert): void;
 }

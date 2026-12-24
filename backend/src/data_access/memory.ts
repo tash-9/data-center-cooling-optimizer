@@ -8,7 +8,6 @@ import {
   User,
 } from "../domain/models";
 import {
-  AlertNotifier,
   AlertRepository,
   AnomalyRepository,
   PredictionRepository,
@@ -83,6 +82,14 @@ export class InMemoryAlertRepository implements AlertRepository {
   latest(limit = 50): Alert[] {
     return [...this.rows.slice(-limit)].reverse();
   }
+  get(alertId: string): Alert | null {
+    return this.rows.find((alert) => alert.alertId === alertId) ?? null;
+  }
+  update(alert: Alert): void {
+    const index = this.rows.findIndex((row) => row.alertId === alert.alertId);
+    if (index < 0) throw new Error(alert.alertId);
+    this.rows[index] = alert;
+  }
 }
 
 export class InMemoryThresholdRepository implements ThresholdRepository {
@@ -105,9 +112,3 @@ export class InMemoryUserRepository implements UserRepository {
   }
 }
 
-export class InMemoryAlertNotifier implements AlertNotifier {
-  readonly sent: Alert[] = [];
-  notify(alert: Alert): void {
-    this.sent.push(alert);
-  }
-}

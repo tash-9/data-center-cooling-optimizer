@@ -1,0 +1,46 @@
+import { SensorReading } from "../domain/models";
+import { ReadingRepository } from "./interfaces";
+
+interface CacheEntry {
+  rows: SensorReading[];
+  expiresAt: number;
+}
+
+export class CachingReadingRepository implements ReadingRepository {
+  misses = 0;
+  private readonly cache = new Map<string, CacheEntry>();
+
+  constructor(
+    private readonly inner: ReadingRepository,
+    private readonly ttlMs = 3000,
+  ) {}
+
+  save(reading: SensorReading): boolean {
+    const inserted = this.inner.save(reading);
+    if (inserted) this.cache.clear();
+    return inserted;
+  }
+
+  latest(limit = 50): SensorReading[] {
+    return this.read(`all:${limit}`, () => this.inner.latest(limit));
+  }
+
+  latestForNode(nodeId: string, limit = 50): SensorReading[] {
+    return this.read(`node:${nodeId}:${limit}`, () => this.inner.latestForNode(nodeId, limit));
+  }
+
+  count(): number {
+    return this.inner.count();
+  }
+
+  private read(key: string, load: () => SensorReading[]): SensorReading[] {
+    const cached = this.cache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return [...cached.rows];
+    }
+    this.misses += 1;
+    const rows = load();
+    this.cache.set(key, { rows: [...rows], expiresAt: Date.now() + this.ttlMs });
+    return [...rows];
+  }
+}

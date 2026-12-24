@@ -6,7 +6,8 @@ import test from "node:test";
 import { InMemoryBuffer } from "../src/buffer/inMemoryBuffer";
 import { SqliteBuffer } from "../src/buffer/sqliteBuffer";
 import { EdgeService } from "../src/edgeService";
-import { FakePublisher, MqttConnectionManager } from "../src/mqttClient";
+import { FakeMqttClient, FakePublisher, MqttConnectionManager, MqttLibraryAdapter } from "../src/mqttClient";
+import { LoggingPublisher, RetryingPublisher } from "../src/publisherDecorators";
 import { RoomSimulator } from "../src/simulator";
 import { SensorPayload } from "../src/buffer/readingBuffer";
 
@@ -36,9 +37,11 @@ test("offline edge keeps readings then replays", async () => {
   await service.handleReading(reading("b1"));
   await service.handleReading(reading("b2"));
   assert.equal(buffer.pendingCount(), 2);
+  assert.equal(service.state.name, "offline");
   publisher.online = true;
   assert.equal(await service.replayPending(), 2);
   assert.equal(buffer.pendingCount(), 0);
+  assert.equal(service.state.name, "online");
 });
 
 test("sqlite buffer survives and marks sent", () => {
@@ -50,12 +53,28 @@ test("sqlite buffer survives and marks sent", () => {
   assert.equal(buffer.pendingCount(), 0);
 });
 
-test("mqtt manager is singleton", () => {
+test("mqtt manager is singleton and adapter accepts a fake client", async () => {
   MqttConnectionManager.resetForTesting();
-  const first = MqttConnectionManager.getInstance();
+  const client = new FakeMqttClient();
+  const first = MqttConnectionManager.getInstance(client);
   const second = MqttConnectionManager.getInstance();
   assert.equal(first, second);
+  const adapter = new MqttLibraryAdapter(client);
+  assert.equal(await adapter.connect("localhost", 1883, "edge-1"), true);
+  assert.equal(await adapter.publish("topic", { reading_id: "x" }), true);
   MqttConnectionManager.resetForTesting();
+});
+
+test("retry and logging decorators stay short and forward connect", async () => {
+  const inner = new FakePublisher();
+  inner.failuresBeforeSuccess = 2;
+  const publisher = new LoggingPublisher(new RetryingPublisher(inner, 3));
+  assert.equal(await publisher.connect("localhost", 1883, "edge-1"), true);
+  assert.equal(await publisher.publish("datacenter/room1/readings", { reading_id: "d1" }), true);
+  assert.deepEqual(publisher.events, [
+    "connect:localhost:1883:true",
+    "publish:datacenter/room1/readings:true",
+  ]);
 });
 
 test("simulator ids are unique", () => {

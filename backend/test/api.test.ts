@@ -7,7 +7,7 @@ test("health is public and protected routes need a token", async () => {
   try {
     const health = await fetch(`${baseUrl}/health`);
     assert.equal(health.status, 200);
-    assert.equal(((await health.json()) as { version: string }).version, "0.3.0");
+    assert.equal(((await health.json()) as { version: string }).version, "0.5.0");
     for (const path of ["/readings", "/alerts", "/reports", "/thresholds"]) {
       assert.equal((await fetch(`${baseUrl}${path}`)).status, 401);
     }

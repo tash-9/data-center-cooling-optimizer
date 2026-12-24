@@ -2,6 +2,8 @@ import path from "node:path";
 import { SqliteBuffer } from "./buffer/sqliteBuffer";
 import { EdgeService } from "./edgeService";
 import { MqttConnectionManager } from "./mqttClient";
+import { MqttJsClient } from "./mqttJsClient";
+import { LoggingPublisher, RetryingPublisher } from "./publisherDecorators";
 import { RoomSimulator } from "./simulator";
 
 async function main(): Promise<void> {
@@ -13,7 +15,8 @@ async function main(): Promise<void> {
   const dbPath = process.env.EDGE_DB ?? path.join(__dirname, "..", "data", "edge_buffer.db");
 
   const buffer = new SqliteBuffer(dbPath);
-  const publisher = MqttConnectionManager.getInstance();
+  const manager = MqttConnectionManager.getInstance(new MqttJsClient());
+  const publisher = new LoggingPublisher(new RetryingPublisher(manager, 3));
   await publisher.connect(host, port, nodeId);
   const service = new EdgeService(buffer, publisher, topic);
   const simulator = new RoomSimulator(nodeId);
@@ -26,10 +29,10 @@ async function main(): Promise<void> {
     if (sent) {
       const replayed = await service.replayPending();
       backoff = 1000;
-      console.log(`published ${reading.reading_id} temp=${reading.temperature_c} replayed=${replayed}`);
+      console.log(`published ${reading.reading_id} temp=${reading.temperature_c} replayed=${replayed} state=${service.state.name}`);
       await sleep(interval);
     } else {
-      console.log(`buffered ${reading.reading_id} pending=${buffer.pendingCount()} retry_in=${backoff / 1000}s`);
+      console.log(`buffered ${reading.reading_id} pending=${buffer.pendingCount()} state=${service.state.name} retry_in=${backoff / 1000}s`);
       await sleep(backoff);
       backoff = Math.min(backoff * 2, 30_000);
     }

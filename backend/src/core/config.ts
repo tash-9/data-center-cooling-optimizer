@@ -4,6 +4,7 @@ export interface AppConfig {
   storage: string;
   sqlitePath: string;
   predictionModel: string;
+  anomalyStrategy: string;
   mqttEnabled: boolean;
   mqttHost: string;
   mqttPort: number;
@@ -20,6 +21,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     storage: (env.STORAGE ?? "sqlite").toLowerCase(),
     sqlitePath: env.SQLITE_PATH ?? path.join(process.cwd(), "data", "cooling.db"),
     predictionModel: (env.PREDICTION_MODEL ?? "linear").toLowerCase(),
+    anomalyStrategy: (env.ANOMALY_STRATEGY ?? "threshold").toLowerCase(),
     mqttEnabled: ["1", "true", "yes"].includes((env.MQTT_ENABLED ?? "false").toLowerCase()),
     mqttHost: env.MQTT_HOST ?? "localhost",
     mqttPort: Number(env.MQTT_PORT ?? "1883"),

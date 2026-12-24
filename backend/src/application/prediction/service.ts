@@ -15,6 +15,7 @@ export class PredictionModule {
       predictedTempC: value,
       horizonMinutes: 15,
       modelName: this.modelService.modelName,
+      durationMs: this.modelService.lastDurationMs,
       createdAt: new Date(),
     };
     this.predictions.save(prediction);

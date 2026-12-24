@@ -1,18 +1,27 @@
 import { PythonSklearnPredictor } from "../models/pythonSklearnPredictor";
 import { TemperaturePredictor } from "../models/temperaturePredictor";
+import { TimedPredictionModel } from "../models/timedPredictionModel";
 import { PythonMlWorker } from "../runtime/pythonWorker";
 
 export abstract class PredictionService {
-  private readonly predictor: TemperaturePredictor;
+  private readonly predictor: TimedPredictionModel;
 
   constructor(protected readonly worker: PythonMlWorker) {
-    this.predictor = this.createPredictor();
+    this.predictor = new TimedPredictionModel(this.createPredictor());
   }
 
   abstract createPredictor(): TemperaturePredictor;
 
   get modelName(): string {
     return this.predictor.name;
+  }
+
+  get lastDurationMs(): number {
+    return this.predictor.lastDurationMs;
+  }
+
+  get withinBudget(): boolean {
+    return this.predictor.withinBudget;
   }
 
   forecast(temperatures: number[]): Promise<number> {

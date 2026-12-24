@@ -14,7 +14,7 @@ export interface IngestResult {
   alert: Alert | null;
 }
 
-export class ProcessReadingUseCase {
+export class ReadingPipelineFacade {
   constructor(
     private readonly monitoring: MonitoringService,
     private readonly prediction: PredictionModule,
@@ -23,7 +23,7 @@ export class ProcessReadingUseCase {
     private readonly alerts: AlertService,
   ) {}
 
-  async execute(reading: SensorReading): Promise<IngestResult> {
+  async ingest(reading: SensorReading): Promise<IngestResult> {
     const stored = this.monitoring.ingest(reading);
     if (!stored) {
       return {

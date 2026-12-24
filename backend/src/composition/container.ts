@@ -2,17 +2,26 @@ import cors from "cors";
 import express, { Express } from "express";
 import { creatorFromConfig } from "../../../ml/factory/predictionCreator";
 import { PythonMlWorker } from "../../../ml/runtime/pythonWorker";
+import { CommandInvoker, UpdateThresholdCommand } from "../application/alert/commands";
 import { AlertRuleChecker } from "../application/alert/checker";
 import { AlertMessageWriter } from "../application/alert/formatter";
+import {
+  AlertPublisher,
+  AuditAlertObserver,
+  DashboardFeedObserver,
+  NotifyingObserver,
+} from "../application/alert/observers";
 import { AlertService } from "../application/alert/service";
+import { detectorFromConfig } from "../application/anomaly_detection/detectors";
 import { AnomalyDetectionService } from "../application/anomaly_detection/service";
-import { ProcessReadingUseCase } from "../application/ingest";
+import { ReadingPipelineFacade } from "../application/ingest";
 import { MonitoringService } from "../application/monitoring/service";
 import { PredictionModule } from "../application/prediction/service";
 import { RecommendationService } from "../application/recommendation/service";
 import { ReportingService } from "../application/reporting/service";
 import { AppConfig, loadConfig } from "../core/config";
 import { hashPassword } from "../core/security";
+import { CachingReadingRepository } from "../data_access/cachingReadingRepository";
 import {
   AlertRepository,
   AnomalyRepository,
@@ -23,7 +32,6 @@ import {
   UserRepository,
 } from "../data_access/interfaces";
 import {
-  InMemoryAlertNotifier,
   InMemoryAlertRepository,
   InMemoryAnomalyRepository,
   InMemoryPredictionRepository,
@@ -32,7 +40,7 @@ import {
   InMemoryThresholdRepository,
   InMemoryUserRepository,
 } from "../data_access/memory";
-import { User } from "../domain/models";
+import { Thresholds, User } from "../domain/models";
 import { createApp } from "../presentation/http";
 import { MqttSubscriber } from "../presentation/mqttSubscriber";
 
@@ -46,9 +54,14 @@ export interface Container {
   recommendation: RecommendationService;
   alerts: AlertService;
   reporting: ReportingService;
-  ingest: ProcessReadingUseCase;
+  ingest: ReadingPipelineFacade;
+  commands: CommandInvoker;
+  dashboardFeed: DashboardFeedObserver;
+  auditLog: AuditAlertObserver;
+  notifier: NotifyingObserver;
   mqtt: MqttSubscriber | null;
   mlWorker: PythonMlWorker;
+  thresholdCommand(next: Thresholds): UpdateThresholdCommand;
 }
 
 function seedUsers(users: UserRepository): void {
@@ -97,18 +110,26 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     users = new sqlite.SqliteUserRepository(db);
   }
 
+  readings = new CachingReadingRepository(readings, 3000);
   seedUsers(users);
 
   const monitoring = new MonitoringService(readings);
   const mlWorker = new PythonMlWorker();
   await mlWorker.start();
   const prediction = new PredictionModule(creatorFromConfig(config.predictionModel, mlWorker), predictions);
-  const anomaly = new AnomalyDetectionService(anomalies, thresholds);
+  const anomaly = new AnomalyDetectionService(anomalies, thresholds, detectorFromConfig(config.anomalyStrategy));
   const recommendation = new RecommendationService(recommendations, thresholds);
-  const notifier = new InMemoryAlertNotifier();
-  const alerts = new AlertService(new AlertRuleChecker(), new AlertMessageWriter(), alertsRepo, notifier);
+  const publisher = new AlertPublisher();
+  const dashboardFeed = new DashboardFeedObserver();
+  const auditLog = new AuditAlertObserver();
+  const notifier = new NotifyingObserver();
+  publisher.subscribe(dashboardFeed);
+  publisher.subscribe(auditLog);
+  publisher.subscribe(notifier);
+  const alerts = new AlertService(new AlertRuleChecker(), new AlertMessageWriter(), alertsRepo, publisher);
   const reporting = new ReportingService(monitoring, prediction, recommendation, alerts);
-  const ingest = new ProcessReadingUseCase(monitoring, prediction, anomaly, recommendation, alerts);
+  const ingest = new ReadingPipelineFacade(monitoring, prediction, anomaly, recommendation, alerts);
+  const commands = new CommandInvoker();
 
   const app = express();
   app.use(cors());
@@ -125,8 +146,15 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     alerts,
     reporting,
     ingest,
+    commands,
+    dashboardFeed,
+    auditLog,
+    notifier,
     mqtt: null,
     mlWorker,
+    thresholdCommand(next: Thresholds) {
+      return new UpdateThresholdCommand(thresholds, next);
+    },
   };
 
   createApp(app, container);

@@ -8,15 +8,47 @@ export interface MqttClientPort {
   publish(topic: string, message: string): boolean | Promise<boolean>;
 }
 
+export class MqttLibraryAdapter implements Publisher {
+  constructor(private readonly client: MqttClientPort) {}
+
+  connect(host: string, port: number, clientId = "edge-node-1"): boolean | Promise<boolean> {
+    return this.client.connect(host, port, clientId);
+  }
+
+  async publish(topic: string, payload: Record<string, unknown>): Promise<boolean> {
+    return this.client.publish(topic, JSON.stringify(payload));
+  }
+}
+
+export class FakeMqttClient implements MqttClientPort {
+  online = true;
+  published: Array<{ topic: string; message: string }> = [];
+
+  connect(): boolean {
+    return this.online;
+  }
+
+  publish(topic: string, message: string): boolean {
+    if (!this.online) return false;
+    this.published.push({ topic, message });
+    return true;
+  }
+}
+
 export class FakePublisher implements Publisher {
   online = true;
   published: Array<[string, Record<string, unknown>]> = [];
+  failuresBeforeSuccess = 0;
 
   connect(): boolean {
     return this.online;
   }
 
   async publish(topic: string, payload: Record<string, unknown>): Promise<boolean> {
+    if (this.failuresBeforeSuccess > 0) {
+      this.failuresBeforeSuccess -= 1;
+      return false;
+    }
     if (!this.online) return false;
     this.published.push([topic, payload]);
     return true;
@@ -25,16 +57,16 @@ export class FakePublisher implements Publisher {
 
 export class MqttConnectionManager {
   private static instance: MqttConnectionManager | null = null;
-  private readonly client: import("./mqttJsClient").MqttJsClient;
+  private adapter: MqttLibraryAdapter;
 
-  private constructor() {
-    const { MqttJsClient } = require("./mqttJsClient") as typeof import("./mqttJsClient");
-    this.client = new MqttJsClient();
+  private constructor(client: MqttClientPort) {
+    this.adapter = new MqttLibraryAdapter(client);
   }
 
-  static getInstance(): MqttConnectionManager {
+  static getInstance(client?: MqttClientPort): MqttConnectionManager {
     if (!MqttConnectionManager.instance) {
-      MqttConnectionManager.instance = new MqttConnectionManager();
+      if (!client) throw new Error("MQTT client is required for the first connection");
+      MqttConnectionManager.instance = new MqttConnectionManager(client);
     }
     return MqttConnectionManager.instance;
   }
@@ -43,11 +75,11 @@ export class MqttConnectionManager {
     MqttConnectionManager.instance = null;
   }
 
-  connect(host: string, port: number, clientId = "edge-node-1"): Promise<boolean> {
-    return this.client.connect(host, port, clientId);
+  connect(host: string, port: number, clientId = "edge-node-1"): boolean | Promise<boolean> {
+    return this.adapter.connect(host, port, clientId);
   }
 
   publish(topic: string, payload: Record<string, unknown>): Promise<boolean> {
-    return this.client.publish(topic, JSON.stringify(payload));
+    return this.adapter.publish(topic, payload);
   }
 }

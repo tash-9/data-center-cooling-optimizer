@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS predictions (
   predicted_temp_c REAL NOT NULL,
   horizon_minutes INTEGER NOT NULL,
   model_name TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS anomalies (
@@ -39,7 +40,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   reading_id TEXT NOT NULL,
   severity TEXT NOT NULL,
   message TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'raised'
 );
 CREATE TABLE IF NOT EXISTS thresholds (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -61,5 +63,15 @@ export class SqliteDatabase {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     this.conn = new DatabaseSync(filePath);
     this.conn.exec(SCHEMA);
+    const columns = this.conn.prepare("PRAGMA table_info(alerts)").all() as Array<{ name: string }>;
+    if (!columns.some((column) => column.name === "status")) {
+      this.conn.exec("ALTER TABLE alerts ADD COLUMN status TEXT NOT NULL DEFAULT 'raised'");
+    }
+    const predictionColumns = this.conn.prepare("PRAGMA table_info(predictions)").all() as Array<{
+      name: string;
+    }>;
+    if (!predictionColumns.some((column) => column.name === "duration_ms")) {
+      this.conn.exec("ALTER TABLE predictions ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0");
+    }
   }
 }

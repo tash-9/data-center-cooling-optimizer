@@ -89,6 +89,7 @@ export interface Prediction {
   predictedTempC: number;
   horizonMinutes: number;
   modelName: string;
+  durationMs: number;
   createdAt: Date;
 }
 
@@ -113,6 +114,7 @@ export interface Alert {
   severity: string;
   message: string;
   createdAt: Date;
+  status: string;
 }
 
 export interface Thresholds {

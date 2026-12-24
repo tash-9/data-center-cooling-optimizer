@@ -81,14 +81,15 @@ export class SqlitePredictionRepository implements PredictionRepository {
     this.db.conn
       .prepare(
         `INSERT INTO predictions
-         (reading_id, predicted_temp_c, horizon_minutes, model_name, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+         (reading_id, predicted_temp_c, horizon_minutes, model_name, duration_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(
         prediction.readingId,
         prediction.predictedTempC,
         prediction.horizonMinutes,
         prediction.modelName,
+        prediction.durationMs,
         prediction.createdAt.toISOString(),
       );
   }
@@ -103,6 +104,7 @@ export class SqlitePredictionRepository implements PredictionRepository {
       predictedTempC: Number(row.predicted_temp_c),
       horizonMinutes: Number(row.horizon_minutes),
       modelName: String(row.model_name),
+      durationMs: Number(row.duration_ms ?? 0),
       createdAt: parseDate(String(row.created_at)),
     };
   }
@@ -177,8 +179,8 @@ export class SqliteAlertRepository implements AlertRepository {
   save(alert: Alert): void {
     this.db.conn
       .prepare(
-        `INSERT INTO alerts (alert_id, reading_id, severity, message, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO alerts (alert_id, reading_id, severity, message, created_at, status)
+         VALUES (?, ?, ?, ?, ?, ?)`,
       )
       .run(
         alert.alertId,
@@ -186,6 +188,7 @@ export class SqliteAlertRepository implements AlertRepository {
         alert.severity,
         alert.message,
         alert.createdAt.toISOString(),
+        alert.status,
       );
   }
 
@@ -193,13 +196,29 @@ export class SqliteAlertRepository implements AlertRepository {
     const rows = this.db.conn
       .prepare("SELECT * FROM alerts ORDER BY created_at DESC LIMIT ?")
       .all(limit) as Array<Record<string, string>>;
-    return rows.map((row) => ({
+    return rows.map((row) => this.toAlert(row));
+  }
+
+  get(alertId: string): Alert | null {
+    const row = this.db.conn.prepare("SELECT * FROM alerts WHERE alert_id = ?").get(alertId) as
+      | Record<string, string>
+      | undefined;
+    return row ? this.toAlert(row) : null;
+  }
+
+  update(alert: Alert): void {
+    this.db.conn.prepare("UPDATE alerts SET status = ? WHERE alert_id = ?").run(alert.status, alert.alertId);
+  }
+
+  private toAlert(row: Record<string, string>): Alert {
+    return {
       alertId: row.alert_id,
       readingId: row.reading_id,
       severity: row.severity,
       message: row.message,
       createdAt: parseDate(row.created_at),
-    }));
+      status: row.status ?? "raised",
+    };
   }
 }
 

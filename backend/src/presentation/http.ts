@@ -1,7 +1,7 @@
 import { Express, Response } from "express";
 import { Container } from "../composition/container";
 import { createToken, verifyPassword } from "../core/security";
-import { parseHours, parseReading, SensorReading, validateThresholds } from "../domain/models";
+import { parseHours, parseReading, SensorReading } from "../domain/models";
 import { VERSION } from "../version";
 import { AuthedRequest, requireAdmin, requireUser } from "./auth";
 
@@ -43,7 +43,7 @@ export function createApp(app: Express, container: Container): void {
 
   app.post("/readings", async (req: AuthedRequest, res: Response) => {
     try {
-      const result = await container.ingest.execute(parseReading(req.body as Record<string, unknown>));
+      const result = await container.ingest.ingest(parseReading(req.body as Record<string, unknown>));
       res.json({
         stored: result.stored,
         duplicate: result.duplicate,
@@ -52,6 +52,7 @@ export function createApp(app: Express, container: Container): void {
               predicted_temp_c: result.prediction.predictedTempC,
               model_name: result.prediction.modelName,
               horizon_minutes: result.prediction.horizonMinutes,
+              duration_ms: result.prediction.durationMs,
             }
           : null,
         anomaly: result.anomaly
@@ -65,6 +66,7 @@ export function createApp(app: Express, container: Container): void {
               alert_id: result.alert.alertId,
               severity: result.alert.severity,
               message: result.alert.message,
+              status: result.alert.status,
             }
           : null,
       });
@@ -85,6 +87,7 @@ export function createApp(app: Express, container: Container): void {
             predicted_temp_c: prediction.predictedTempC,
             model_name: prediction.modelName,
             horizon_minutes: prediction.horizonMinutes,
+            duration_ms: prediction.durationMs,
           }
         : null,
       latest_recommendation: recommendation
@@ -104,13 +107,14 @@ export function createApp(app: Express, container: Container): void {
 
   app.put("/thresholds", requireAdmin, (req: AuthedRequest, res: Response) => {
     try {
-      const limits = {
-        tempWarnC: Number(req.body.temp_warn_c),
-        tempCritC: Number(req.body.temp_crit_c),
-        humidityWarnPct: Number(req.body.humidity_warn_pct),
-      };
-      validateThresholds(limits);
-      container.thresholds.save(limits);
+      container.commands.run(
+        container.thresholdCommand({
+          tempWarnC: Number(req.body.temp_warn_c),
+          tempCritC: Number(req.body.temp_crit_c),
+          humidityWarnPct: Number(req.body.humidity_warn_pct),
+        }),
+      );
+      const limits = container.thresholds.get();
       res.json({
         temp_warn_c: limits.tempWarnC,
         temp_crit_c: limits.tempCritC,
@@ -118,6 +122,21 @@ export function createApp(app: Express, container: Container): void {
       });
     } catch (error) {
       res.status(400).json({ detail: error instanceof Error ? error.message : "invalid thresholds" });
+    }
+  });
+
+  app.post("/thresholds/undo", requireAdmin, (_req: AuthedRequest, res: Response) => {
+    try {
+      container.commands.undoLast();
+      const limits = container.thresholds.get();
+      res.json({
+        undone: true,
+        temp_warn_c: limits.tempWarnC,
+        temp_crit_c: limits.tempCritC,
+        humidity_warn_pct: limits.humidityWarnPct,
+      });
+    } catch (error) {
+      res.status(409).json({ detail: error instanceof Error ? error.message : "nothing to undo" });
     }
   });
 
@@ -129,15 +148,50 @@ export function createApp(app: Express, container: Container): void {
         reading_id: item.readingId,
         severity: item.severity,
         message: item.message,
+        status: item.status,
         created_at: item.createdAt.toISOString(),
       })),
     });
   });
 
+  app.post("/alerts/:alertId/acknowledge", (req: AuthedRequest, res: Response) => {
+    try {
+      const alert = container.alerts.acknowledge(req.params.alertId);
+      res.json({
+        alert_id: alert.alertId,
+        reading_id: alert.readingId,
+        severity: alert.severity,
+        message: alert.message,
+        status: alert.status,
+        created_at: alert.createdAt.toISOString(),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "alert error";
+      res.status(message === req.params.alertId ? 404 : 409).json({ detail: message });
+    }
+  });
+
+  app.post("/alerts/:alertId/resolve", (req: AuthedRequest, res: Response) => {
+    try {
+      const alert = container.alerts.resolve(req.params.alertId);
+      res.json({
+        alert_id: alert.alertId,
+        reading_id: alert.readingId,
+        severity: alert.severity,
+        message: alert.message,
+        status: alert.status,
+        created_at: alert.createdAt.toISOString(),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "alert error";
+      res.status(message === req.params.alertId ? 404 : 409).json({ detail: message });
+    }
+  });
+
   app.get("/reports", (req: AuthedRequest, res: Response) => {
     try {
       const report = container.reporting.buildReport(parseHours(req.query.hours), String(req.query.fmt ?? "json"));
-      res.json({
+      const payload: Record<string, unknown> = {
         title: report.title,
         period_start: report.periodStart.toISOString(),
         period_end: report.periodEnd.toISOString(),
@@ -146,7 +200,9 @@ export function createApp(app: Express, container: Container): void {
         format: report.fmt,
         generated_at: report.generatedAt.toISOString(),
         body: report.body,
-      });
+      };
+      if (report.fmt === "text") payload.text = report.body.text ?? `${report.title}\n${report.summary}`;
+      res.json(payload);
     } catch (error) {
       res.status(400).json({ detail: error instanceof Error ? error.message : "invalid report request" });
     }
