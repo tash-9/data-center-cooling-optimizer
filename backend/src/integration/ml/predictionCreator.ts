@@ -1,7 +1,7 @@
-import { PythonSklearnPredictor } from "../models/pythonSklearnPredictor";
-import { TemperaturePredictor } from "../models/temperaturePredictor";
-import { TimedPredictionModel } from "../models/timedPredictionModel";
-import { PythonMlWorker } from "../runtime/pythonWorker";
+import { PythonSklearnPredictor } from "./pythonSklearnPredictor";
+import { TemperaturePredictor } from "./temperaturePredictor";
+import { TimedPredictionModel } from "./timedPredictionModel";
+import { PythonMlWorker } from "./pythonWorker";
 
 export abstract class PredictionService {
   private readonly predictor: TimedPredictionModel;

@@ -26,7 +26,7 @@ Database       SQLite now; PostgreSQL is the planned central store
 
 Dependencies point downward only. `backend/test/layering.test.ts` fails if an inner layer imports Express or presentation.
 
-`ml/` holds the scikit-learn model classes and Factory Method creators. Application prediction code talks only to `PredictionService` / `TemperaturePredictor`.
+`ml/` holds the Python scikit-learn model classes, Factory Method creators, and worker process. The TypeScript client lives in `backend/src/integration/ml`. Application prediction code talks only to `PredictionService` / `TemperaturePredictor`.
 
 ## Quality attributes in this version
 
@@ -62,4 +62,4 @@ MQTT uses a Singleton connection, injected into `EdgeService`. Prediction models
 
 ## ADR-004 — scikit-learn models run in Python
 
-The case study names scikit-learn for temperature prediction. That library runs in Python, so the model classes and training live in `ml/` as Python. The backend stays Express and TypeScript. Prediction still goes through `TemperaturePredictor` and Factory Method, and `PREDICTION_MODEL` still chooses the active model.
+The case study names scikit-learn for temperature prediction. That library runs in Python, so the model classes and training live in `ml/` as Python. The TypeScript worker client stays in `backend/src/integration/ml`, so a later ML-service split can extract `ml/` without moving backend integration code. Prediction still goes through `TemperaturePredictor` and Factory Method, and `PREDICTION_MODEL` still chooses the active model.

@@ -12,5 +12,5 @@
     "declaration": false,
     "sourceMap": false
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../ml/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts"]
 }

@@ -17,10 +17,10 @@ import {
   creatorFromConfig,
   LinearRegressionPredictionService,
   RandomForestPredictionService,
-} from "../../ml/factory/predictionCreator";
-import { TimedPredictionModel } from "../../ml/models/timedPredictionModel";
-import { PythonSklearnPredictor } from "../../ml/models/pythonSklearnPredictor";
-import { PythonMlWorker } from "../../ml/runtime/pythonWorker";
+} from "../src/integration/ml/predictionCreator";
+import { TimedPredictionModel } from "../src/integration/ml/timedPredictionModel";
+import { PythonSklearnPredictor } from "../src/integration/ml/pythonSklearnPredictor";
+import { PythonMlWorker } from "../src/integration/ml/pythonWorker";
 import { authHeaders, sampleReading, startTestServer } from "./helpers";
 
 test("factory method and timed model stay within the 1 second budget", async () => {

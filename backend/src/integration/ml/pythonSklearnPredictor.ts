@@ -1,4 +1,4 @@
-import { PythonMlWorker } from "../runtime/pythonWorker";
+import { PythonMlWorker } from "./pythonWorker";
 import { TemperaturePredictor } from "./temperaturePredictor";
 
 export class PythonSklearnPredictor implements TemperaturePredictor {

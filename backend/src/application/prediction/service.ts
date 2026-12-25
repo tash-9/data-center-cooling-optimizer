@@ -1,4 +1,4 @@
-import { PredictionService as ModelPredictionService } from "../../../../ml/factory/predictionCreator";
+import { PredictionService as ModelPredictionService } from "../../integration/ml/predictionCreator";
 import { PredictionRepository } from "../../data_access/interfaces";
 import { Prediction, SensorReading } from "../../domain/models";
 

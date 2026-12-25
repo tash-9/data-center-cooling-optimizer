@@ -1,7 +1,7 @@
 import cors from "cors";
 import express, { Express } from "express";
-import { creatorFromConfig } from "../../../ml/factory/predictionCreator";
-import { PythonMlWorker } from "../../../ml/runtime/pythonWorker";
+import { creatorFromConfig } from "../integration/ml/predictionCreator";
+import { PythonMlWorker } from "../integration/ml/pythonWorker";
 import { CommandInvoker, UpdateThresholdCommand } from "../application/alert/commands";
 import { AlertRuleChecker } from "../application/alert/checker";
 import { AlertMessageWriter } from "../application/alert/formatter";

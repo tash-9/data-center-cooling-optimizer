@@ -8,7 +8,7 @@ The backend, edge node, and dashboard are written in TypeScript. Temperature pre
 
 ```
 data-center-monitoring/
-  backend/     Express API
+  backend/     Express API and TypeScript client for the Python ML worker
   edge/        simulator, local buffer, MQTT publisher
   ml/          scikit-learn predictors, Factory Method creators, and the Python worker
   dashboard/   React dashboard
