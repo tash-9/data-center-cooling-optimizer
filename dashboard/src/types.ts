@@ -20,6 +20,7 @@ export interface ReadingsResponse {
     predicted_temp_c: number;
     model_name: string;
     horizon_minutes: number;
+    duration_ms?: number;
   } | null;
   latest_recommendation: { action: string; reason: string } | null;
 }
@@ -29,11 +30,20 @@ export interface AlertItem {
   reading_id: string;
   severity: string;
   message: string;
+  status?: string;
   created_at: string;
 }
 
 export interface ReportResponse {
+  title?: string;
   summary: string;
+  format?: string;
+  text?: string;
+  body?: Record<string, unknown>;
+  charts?: string[];
+  generated_at?: string;
+  period_start?: string;
+  period_end?: string;
 }
 
 export interface Thresholds {

@@ -49,10 +49,14 @@ export async function login(username: string, password: string): Promise<Session
 export const api = {
   readings: () => request<ReadingsResponse>("/readings"),
   alerts: () => request<{ alerts: AlertItem[] }>("/alerts"),
-  reports: () => request<ReportResponse>("/reports"),
+  reports: (fmt = "json") => request<ReportResponse>(`/reports?fmt=${encodeURIComponent(fmt)}`),
+  downloadReport: () => request<ReportResponse>("/reports?fmt=text"),
   thresholds: () => request<Thresholds>("/thresholds"),
   saveThresholds: (payload: Thresholds) =>
     request<Thresholds>("/thresholds", { method: "PUT", body: JSON.stringify(payload) }),
+  undoThresholds: () => request<Thresholds & { undone: boolean }>("/thresholds/undo", { method: "POST" }),
+  acknowledge: (alertId: string) => request(`/alerts/${alertId}/acknowledge`, { method: "POST" }),
+  resolve: (alertId: string) => request(`/alerts/${alertId}/resolve`, { method: "POST" }),
   ingest: (reading: Record<string, unknown>) =>
     request("/readings", { method: "POST", body: JSON.stringify(reading) }),
 };

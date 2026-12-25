@@ -34,6 +34,23 @@ export function alertTone(severity: string): "warning" | "critical" | "default" 
   return "default";
 }
 
+export function humanizeAction(action: string | undefined): string {
+  if (!action) return "No action";
+  const labels: Record<string, string> = {
+    increase_cooling: "Increase cooling",
+    watch_workload: "Watch workload",
+    maintain: "Keep current cooling",
+  };
+  return labels[action] ?? action.replace(/_/g, " ");
+}
+
+export function humanizeAlertMessage(message: string): string {
+  return message
+    .replace(/^\[(WARNING|CRITICAL|INFO)\]\s*/i, "")
+    .replace(/\s*\(node [^)]+\)\s*$/i, "")
+    .replace(/(\d+(?:\.\d+)?)C\b/g, "$1 °C");
+}
+
 export function buildRoomStatus(
   latest: Reading | undefined,
   forecastC: number | undefined,
@@ -44,41 +61,62 @@ export function buildRoomStatus(
 
   const warn = thresholds?.temp_warn_c ?? 27;
   const crit = thresholds?.temp_crit_c ?? 32;
+  const humidityLimit = thresholds?.humidity_warn_pct ?? 70;
   const temp = latest?.temperature_c;
-  const projected = Math.max(temp ?? -Infinity, forecastC ?? -Infinity);
+  const humidity = latest?.humidity_pct;
 
-  if (projected >= crit) {
-    const action = recommendation?.action || "Critical cooling response";
+  if (temp !== undefined && temp >= crit) {
     return {
       kind: "critical",
-      title: `Critical · ${action}`,
-      detail: recommendation?.reason || "Temperature or forecast is at or above the critical limit.",
+      title: "Critical temperature",
+      detail: `Room is at ${temp.toFixed(1)} °C. Increase cooling now.`,
     };
   }
 
-  if (projected >= warn) {
-    const action = recommendation?.action || "Increase cooling";
+  if (temp !== undefined && temp >= warn) {
     return {
       kind: "warning",
-      title: `Warning · ${action}`,
-      detail:
-        recommendation?.reason ||
-        "Forecast or current temperature is above the warning limit.",
+      title: "Temperature above warning",
+      detail: `Room is at ${temp.toFixed(1)} °C. Warning limit is ${warn} °C.`,
     };
   }
 
-  if (recommendation) {
+  if (forecastC !== undefined && forecastC >= crit) {
+    return {
+      kind: "warning",
+      title: "Forecast may reach critical",
+      detail: `Now ${temp !== undefined ? `${temp.toFixed(1)} °C` : "—"}, expected ${forecastC.toFixed(1)} °C in 15 minutes.`,
+    };
+  }
+
+  if (forecastC !== undefined && forecastC >= warn) {
+    return {
+      kind: "warning",
+      title: "Forecast above warning",
+      detail: `Now ${temp !== undefined ? `${temp.toFixed(1)} °C` : "—"}, expected ${forecastC.toFixed(1)} °C in 15 minutes.`,
+    };
+  }
+
+  if (humidity !== undefined && humidity >= humidityLimit) {
+    return {
+      kind: "warning",
+      title: "Humidity is high",
+      detail: `Humidity is ${humidity} %. Limit is ${humidityLimit} %.`,
+    };
+  }
+
+  if (recommendation?.action === "watch_workload") {
     return {
       kind: "ok",
-      title: recommendation.action,
+      title: humanizeAction(recommendation.action),
       detail: recommendation.reason,
     };
   }
 
   return {
     kind: "ok",
-    title: "Normal",
-    detail: "Temperature and forecast are within limits.",
+    title: "Room is stable",
+    detail: "Temperature, forecast, and humidity are within limits.",
   };
 }
 
@@ -107,6 +145,7 @@ export function forecastHint(
   readings: Reading[],
   forecastC: number | undefined,
   model?: string | null,
+  durationMs?: number | null,
 ): string {
   if (forecastC === undefined) return "—";
   const last = readings[readings.length - 1]?.temperature_c;
@@ -114,7 +153,8 @@ export function forecastHint(
   const delta = forecastC - last;
   const trend =
     Math.abs(delta) < 0.05 ? "Steady" : delta > 0 ? "Rising" : "Falling";
-  return model ? `${trend} · ${model}` : trend;
+  const timing = durationMs !== undefined && durationMs !== null ? ` · ${durationMs} ms` : "";
+  return model ? `${trend} · ${model}${timing}` : `${trend}${timing}`;
 }
 
 export function workloadHint(workload: number | undefined): string {

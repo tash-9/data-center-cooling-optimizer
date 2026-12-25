@@ -21,20 +21,20 @@ export default function MetricCard({
 }: MetricCardProps) {
   return (
     <article
-      className={`flex flex-col gap-1 rounded-xl bg-white p-3 sm:gap-1.5 sm:p-4 ${
-        warn ? "border-2 border-dc-warn-border" : "border-2 border-white"
+      className={`flex flex-col gap-1.5 rounded-2xl bg-dc-card p-4 shadow-dc-card ${
+        warn ? "ring-1 ring-dc-warn-border" : "ring-1 ring-dc-line"
       } ${className}`}
     >
-      <span className="text-dc-muted">{label}</span>
+      <span className="text-[13px] tracking-wide text-dc-muted">{label}</span>
       <span
-        className={`font-mono font-medium ${
-          compact ? "text-[28px] leading-tight" : "text-4xl leading-none"
+        className={`font-mono font-medium text-dc-ink ${
+          compact ? "text-[28px] leading-tight" : "text-[34px] leading-none"
         }`}
       >
         {value}
       </span>
       {hint ? (
-        <span className={warn ? "font-semibold text-dc-warn-ink" : "text-dc-muted"}>{hint}</span>
+        <span className={warn ? "text-sm font-medium text-dc-warn-ink" : "text-sm text-dc-muted"}>{hint}</span>
       ) : null}
       {children}
     </article>
