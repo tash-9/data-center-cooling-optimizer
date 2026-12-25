@@ -1,4 +1,4 @@
-import { AlertItem, ReadingsResponse, ReportResponse, Session } from "../types";
+import { AlertItem, ReadingsResponse, ReportResponse, Session, Thresholds } from "../types";
 
 const TOKEN_KEY = "dc_token";
 const ROLE_KEY = "dc_role";
@@ -50,7 +50,9 @@ export const api = {
   readings: () => request<ReadingsResponse>("/readings"),
   alerts: () => request<{ alerts: AlertItem[] }>("/alerts"),
   reports: () => request<ReportResponse>("/reports"),
-  thresholds: () => request("/thresholds"),
+  thresholds: () => request<Thresholds>("/thresholds"),
+  saveThresholds: (payload: Thresholds) =>
+    request<Thresholds>("/thresholds", { method: "PUT", body: JSON.stringify(payload) }),
   ingest: (reading: Record<string, unknown>) =>
     request("/readings", { method: "POST", body: JSON.stringify(reading) }),
 };

@@ -35,3 +35,9 @@ export interface AlertItem {
 export interface ReportResponse {
   summary: string;
 }
+
+export interface Thresholds {
+  temp_warn_c: number;
+  temp_crit_c: number;
+  humidity_warn_pct: number;
+}
