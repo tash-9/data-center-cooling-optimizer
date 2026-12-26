@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import MetricCard from "../components/MetricCard";
 import TemperatureChart from "../components/TemperatureChart";
 import { api } from "../services/api";
@@ -43,6 +43,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
     thresholds,
     error,
     requestFailed,
+    loading,
     refresh,
     refreshReport,
     setThresholds,
@@ -63,10 +64,13 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
     typeof window !== "undefined" ? window.innerWidth < 640 : false,
   );
   const [now, setNow] = useState(Date.now());
+  const [actionError, setActionError] = useState("");
+  const [busyAction, setBusyAction] = useState("");
 
-  const readingList = readings?.readings ?? [];
-  const latest = readings?.latest_reading ?? readingList[readingList.length - 1];
-  const forecast = readings?.latest_prediction?.predicted_temp_c;
+  const nodeReady = !nodeId || !readings?.selected_node_id || readings.selected_node_id === nodeId;
+  const readingList = nodeReady ? (readings?.readings ?? []) : [];
+  const latest = nodeReady ? (readings?.latest_reading ?? readingList[readingList.length - 1]) : undefined;
+  const forecast = nodeReady ? readings?.latest_prediction?.predicted_temp_c : undefined;
   const warnLimit = thresholds?.temp_warn_c ?? 27;
   const critLimit = thresholds?.temp_crit_c ?? 32;
   const humidityLimit = thresholds?.humidity_warn_pct ?? 70;
@@ -109,7 +113,15 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
     });
   }, [thresholdKey]);
 
-  const roomStatus = buildRoomStatus(latest, forecast, readings?.latest_recommendation, thresholds);
+  useEffect(() => {
+    if (!thresholdMessage) return;
+    const timer = window.setTimeout(() => setThresholdMessage(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [thresholdMessage]);
+
+  const roomStatus = nodeReady
+    ? buildRoomStatus(latest, forecast, readings?.latest_recommendation, thresholds, alerts, readings?.room_status?.severity)
+    : null;
   const tempHint = temperatureCardHint(latest?.temperature_c, warnLimit);
   const displayedAlerts = visibleAlerts(alerts, alertsExpanded);
   const nodes = readings?.nodes ?? [];
@@ -130,17 +142,31 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
     return changes;
   }, [parsedThresholds, thresholds]);
 
+  async function runAction(label: string, work: () => Promise<void>) {
+    setBusyAction(label);
+    setActionError("");
+    try {
+      await work();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : `Could not ${label}`);
+    } finally {
+      setBusyAction("");
+    }
+  }
+
   async function sendSample(spike: boolean) {
     const stamp = new Date();
-    await api.ingest({
-      reading_id: `dash-${stamp.getTime()}`,
-      node_id: selectedNode || "dashboard-sim",
-      temperature_c: spike ? 33.4 : 24.2,
-      humidity_pct: 46,
-      workload_pct: spike ? 88 : 52,
-      recorded_at: stamp.toISOString(),
+    await runAction(spike ? "send the temperature spike" : "send a normal reading", async () => {
+      await api.ingest({
+        reading_id: `dash-${stamp.getTime()}`,
+        node_id: selectedNode || "dashboard-sim",
+        temperature_c: spike ? 33.4 : 24.2,
+        humidity_pct: 46,
+        workload_pct: spike ? 88 : 52,
+        recorded_at: stamp.toISOString(),
+      });
+      await refresh();
     });
-    await refresh();
   }
 
   async function saveThresholds(event: FormEvent) {
@@ -171,32 +197,38 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
   }
 
   async function acknowledgeAlert(alertId: string) {
-    await api.acknowledge(alertId);
-    await refresh();
+    await runAction("acknowledge the alert", async () => {
+      await api.acknowledge(alertId);
+      await refresh();
+    });
   }
 
   async function resolveAlert(alertId: string) {
-    await api.resolve(alertId);
-    await refresh();
+    await runAction("resolve the alert", async () => {
+      await api.resolve(alertId);
+      await refresh();
+    });
   }
 
   async function decideRecommendation(decision: "accepted" | "declined") {
     const recommendation = readings?.latest_recommendation;
     if (!recommendation || !selectedNode || session.role !== "admin") return;
-    await api.decideRecommendation({
-      reading_id: recommendation.reading_id,
-      node_id: selectedNode,
-      decision,
+    await runAction(`${decision} the recommendation`, async () => {
+      await api.decideRecommendation({
+        reading_id: recommendation.reading_id,
+        node_id: selectedNode,
+        decision,
+      });
+      await refresh();
     });
-    await refresh();
   }
 
   async function downloadReport() {
     setDownloading(true);
     setReportMessage("");
     try {
-      const payload = await api.downloadReport();
-      downloadTextFile("room-1-cooling-report.txt", buildReadableReport(payload));
+      const payload = await api.downloadReport(selectedNode || undefined);
+      downloadTextFile(`${selectedNode || "all-rooms"}-cooling-report.txt`, buildReadableReport(payload));
       setReportMessage("Report downloaded.");
       await refreshReport();
     } catch (err) {
@@ -213,7 +245,13 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
   }
 
   const freshnessDot =
-    freshness === "live" ? "bg-dc-live" : freshness === "stale" ? "bg-dc-stale" : "bg-dc-offline";
+    freshness === "live"
+      ? "bg-dc-live"
+      : freshness === "stale"
+        ? "bg-dc-stale"
+        : freshness === "server"
+          ? "bg-dc-warn-ink"
+          : "bg-dc-offline";
 
   return (
     <div className="min-h-screen bg-dc-canvas text-dc-ink">
@@ -227,7 +265,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <div className="flex min-w-0 flex-col gap-1">
             <h1 className="m-0 text-lg font-semibold sm:text-xl">Cooling monitor</h1>
-            <span className="text-[13px] text-dc-header-muted sm:text-sm">
+            <span className="break-all text-[13px] text-dc-header-muted sm:text-sm">
               {selectedNode ? `Node ${selectedNode}` : "Waiting for readings"} · Simulation
             </span>
           </div>
@@ -237,10 +275,16 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
               <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${freshnessDot}`} />
               <span className="max-w-[11rem] truncate">{freshnessText}</span>
             </span>
-            <span className="rounded-full bg-dc-card px-2.5 py-1 text-sm text-dc-ink">{openAlertCount}</span>
+            <span
+              className="rounded-full bg-dc-card px-2.5 py-1 text-sm text-dc-ink"
+              aria-label={`${openAlertCount} open alert${openAlertCount === 1 ? "" : "s"}`}
+            >
+              {openAlertCount}
+            </span>
             <AccountMenu
               open={menuOpen}
               onToggle={() => setMenuOpen((value) => !value)}
+              onClose={() => setMenuOpen(false)}
               onLogout={() => {
                 setMenuOpen(false);
                 onLogout();
@@ -283,6 +327,12 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
         {error && error !== "Session expired" ? (
           <p className="m-0 rounded-2xl bg-dc-crit-bg px-4 py-3 text-dc-crit ring-1 ring-dc-crit/20">{error}</p>
         ) : null}
+        {actionError ? (
+          <p className="m-0 rounded-2xl bg-dc-crit-bg px-4 py-3 text-dc-crit ring-1 ring-dc-crit/20">{actionError}</p>
+        ) : null}
+        {loading || !nodeReady ? (
+          <p className="m-0 rounded-2xl bg-dc-card px-4 py-3 text-dc-muted ring-1 ring-dc-line">Loading node data…</p>
+        ) : null}
 
         {nodes.length > 1 ? (
           <section aria-label="Rooms overview" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -301,7 +351,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
           <label className="flex items-center gap-2 text-sm text-dc-muted">
             Node
             <select
-              className="h-11 rounded-xl border border-dc-border bg-dc-card px-3 text-dc-ink"
+              className="h-11 max-w-full min-w-0 rounded-xl border border-dc-border bg-dc-card px-3 text-dc-ink"
               value={selectedNode}
               onChange={(event) => setNodeId(event.target.value)}
             >
@@ -355,7 +405,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
             compact
             label="Temperature"
             value={latest ? `${latest.temperature_c} °C` : "—"}
-            hint={latest ? tempHint.text : undefined}
+            hint={latest ? `${tempHint.text} · ${formatAlertWhen(latest.recorded_at, now)}` : undefined}
             warn={tempHint.warnTone}
           />
           <MetricCard
@@ -394,7 +444,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
 
         <section className={`flex flex-col gap-3 ${cardClass}`}>
           <h2 className="m-0 text-base font-semibold">Cooling recommendation</h2>
-          {readings?.latest_recommendation ? (
+          {nodeReady && readings?.latest_recommendation ? (
             <>
               <p className="m-0 text-lg font-semibold">
                 {humanizeAction(readings.latest_recommendation.action)}
@@ -409,6 +459,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                   <button
                     type="button"
                     className={primaryButtonClass}
+                    disabled={Boolean(busyAction)}
                     onClick={() => void decideRecommendation("accepted")}
                   >
                     Accept
@@ -416,6 +467,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                   <button
                     type="button"
                     className={panelButtonClass}
+                    disabled={Boolean(busyAction)}
                     onClick={() => void decideRecommendation("declined")}
                   >
                     Decline
@@ -439,6 +491,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                   <button
                     key={value}
                     type="button"
+                    aria-pressed={range === value}
                     className={`h-11 rounded-xl px-3 text-sm ${
                       range === value ? "bg-dc-primary text-white" : "border border-dc-border bg-dc-canvas"
                     }`}
@@ -494,6 +547,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                 alert={alert}
                 now={now}
                 panelButtonClass={panelButtonClass}
+                busy={Boolean(busyAction)}
                 onAcknowledge={() => void acknowledgeAlert(alert.alert_id)}
                 onResolve={() => void resolveAlert(alert.alert_id)}
               />
@@ -519,7 +573,10 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                     step="0.1"
                     className="box-border h-11 w-24 rounded-xl border border-dc-border bg-dc-canvas px-2.5 font-sans text-dc-ink"
                     value={thresholdDraft.temp_warn_c}
-                    onChange={(e) => setThresholdDraft({ ...thresholdDraft, temp_warn_c: e.target.value })}
+                    onChange={(e) => {
+                      setThresholdMessage("");
+                      setThresholdDraft({ ...thresholdDraft, temp_warn_c: e.target.value });
+                    }}
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3">
@@ -529,7 +586,10 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                     step="0.1"
                     className="box-border h-11 w-24 rounded-xl border border-dc-border bg-dc-canvas px-2.5 font-sans text-dc-ink"
                     value={thresholdDraft.temp_crit_c}
-                    onChange={(e) => setThresholdDraft({ ...thresholdDraft, temp_crit_c: e.target.value })}
+                    onChange={(e) => {
+                      setThresholdMessage("");
+                      setThresholdDraft({ ...thresholdDraft, temp_crit_c: e.target.value });
+                    }}
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3">
@@ -539,7 +599,10 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
                     step="1"
                     className="box-border h-11 w-24 rounded-xl border border-dc-border bg-dc-canvas px-2.5 font-sans text-dc-ink"
                     value={thresholdDraft.humidity_warn_pct}
-                    onChange={(e) => setThresholdDraft({ ...thresholdDraft, humidity_warn_pct: e.target.value })}
+                    onChange={(e) => {
+                      setThresholdMessage("");
+                      setThresholdDraft({ ...thresholdDraft, humidity_warn_pct: e.target.value });
+                    }}
                   />
                 </label>
                 {!parsedThresholds.ok ? <p className="m-0 text-sm text-dc-crit">{parsedThresholds.error}</p> : null}
@@ -582,16 +645,26 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
             {reportMessage ? <p className="m-0 text-sm text-dc-muted">{reportMessage}</p> : null}
           </section>
 
-          {demoMode ? (
+          {demoMode && session.role === "admin" ? (
             <section className={`flex flex-col gap-3 ${cardClass}`}>
               <h2 className="m-0 text-base font-semibold">Demo controls</h2>
               <p className="m-0 text-sm leading-relaxed text-dc-muted">
                 Send a sample reading to the selected node.
               </p>
-              <button type="button" className={panelButtonClass} onClick={() => void sendSample(false)}>
+              <button
+                type="button"
+                className={panelButtonClass}
+                disabled={Boolean(busyAction)}
+                onClick={() => void sendSample(false)}
+              >
                 Send normal reading
               </button>
-              <button type="button" className={panelButtonClass} onClick={() => void sendSample(true)}>
+              <button
+                type="button"
+                className={panelButtonClass}
+                disabled={Boolean(busyAction)}
+                onClick={() => void sendSample(true)}
+              >
                 Send temperature spike
               </button>
             </section>
@@ -616,18 +689,23 @@ function RoomTile({
       ? "bg-dc-crit-bg ring-dc-crit/40"
       : node.status === "warning"
         ? "bg-dc-warn-bg ring-dc-warn-border"
-        : "bg-dc-ok-bg ring-dc-ok/20";
+        : node.status === "stale"
+          ? "bg-dc-card ring-dc-line"
+          : "bg-dc-ok-bg ring-dc-ok/20";
   return (
     <button
       type="button"
       onClick={onSelect}
-      className={`rounded-2xl p-4 text-left ring-1 ${tone} ${selected ? "outline outline-2 outline-dc-primary" : ""}`}
+      aria-pressed={selected}
+      className={`min-w-0 rounded-2xl p-4 text-left ring-1 ${tone} ${selected ? "ring-2 ring-dc-primary" : ""}`}
     >
-      <span className="block text-sm text-dc-muted">{node.node_id}</span>
+      <span className="block break-all text-sm text-dc-muted">{node.node_id}</span>
       <strong className="mt-1 block text-xl">
         {node.temperature_c !== null ? `${node.temperature_c} °C` : "—"}
       </strong>
-      <span className="text-sm capitalize text-dc-muted">{node.status}</span>
+      <span className="text-sm capitalize text-dc-muted">
+        {node.status === "stale" ? "No recent data" : node.status}
+      </span>
     </button>
   );
 }
@@ -636,12 +714,14 @@ function AlertRow({
   alert,
   now,
   panelButtonClass,
+  busy,
   onAcknowledge,
   onResolve,
 }: {
   alert: AlertItem;
   now: number;
   panelButtonClass: string;
+  busy: boolean;
   onAcknowledge: () => void;
   onResolve: () => void;
 }) {
@@ -661,12 +741,12 @@ function AlertRow({
       <span className="text-[13px] capitalize text-dc-muted">{alert.status || "raised"}</span>
       <div className="flex flex-wrap gap-2">
         {(alert.status || "raised") === "raised" ? (
-          <button type="button" className={panelButtonClass} onClick={onAcknowledge}>
+          <button type="button" className={panelButtonClass} disabled={busy} onClick={onAcknowledge}>
             Acknowledge
           </button>
         ) : null}
         {alert.status === "acknowledged" ? (
-          <button type="button" className={panelButtonClass} onClick={onResolve}>
+          <button type="button" className={panelButtonClass} disabled={busy} onClick={onResolve}>
             Resolve
           </button>
         ) : null}
@@ -678,6 +758,7 @@ function AlertRow({
 function AccountMenu({
   open,
   onToggle,
+  onClose,
   onLogout,
   session,
   freshnessText,
@@ -686,14 +767,33 @@ function AccountMenu({
 }: {
   open: boolean;
   onToggle: () => void;
+  onClose: () => void;
   onLogout: () => void;
   session: Session;
   freshnessText: string;
   openAlertCount: number;
   panelButtonClass: string;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    const onPointer = (event: MouseEvent) => {
+      if (root.current && !root.current.contains(event.target as Node)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+    };
+  }, [open, onClose]);
+
   return (
-    <div className="relative sm:hidden">
+    <div ref={root} className="relative sm:hidden">
       <button
         type="button"
         aria-label="Account menu"

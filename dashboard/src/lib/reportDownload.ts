@@ -22,6 +22,7 @@ function humanizeAction(action: string | undefined): string {
   if (!action) return "No action";
   const labels: Record<string, string> = {
     increase_cooling: "Increase cooling",
+    reduce_humidity: "Reduce humidity",
     watch_workload: "Watch workload",
     maintain: "Keep current cooling",
   };
@@ -57,7 +58,7 @@ export function buildReadableReport(payload: ReportResponse): string {
 
   const lines = [
     payload.title || "Data Center Cooling Report",
-    "Room 1",
+    typeof body?.node_id === "string" && body.node_id ? `Node ${body.node_id}` : "All rooms",
     `Generated: ${formatWhen(payload.generated_at)}`,
     `Period: ${formatWhen(payload.period_start)} to ${formatWhen(payload.period_end)}`,
     "",

@@ -15,13 +15,18 @@ export default function LoginPage({ notice, onLogin }: LoginPageProps) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!username.trim() || !password) {
+      setError("Enter your username and password");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const session = await login(username, password);
       onLogin(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "login failed");
+      const message = err instanceof Error ? err.message : "login failed";
+      setError(message === "Failed to fetch" ? "Cannot reach the server. Try again." : message);
     } finally {
       setBusy(false);
     }
@@ -31,6 +36,7 @@ export default function LoginPage({ notice, onLogin }: LoginPageProps) {
     <div className="flex min-h-screen items-center justify-center bg-dc-canvas px-4 py-10">
       <form
         onSubmit={submit}
+        noValidate
         className="grid w-full max-w-sm gap-4 rounded-3xl bg-dc-card p-7 shadow-dc-card ring-1 ring-dc-line"
       >
         <div>
@@ -47,6 +53,7 @@ export default function LoginPage({ notice, onLogin }: LoginPageProps) {
             onChange={(e) => setUsername(e.target.value)}
             className="h-11 rounded-xl border border-dc-border bg-dc-canvas px-3 font-sans text-dc-ink"
             autoComplete="username"
+            required
           />
         </label>
         <label className="grid gap-1.5 text-sm">
@@ -57,10 +64,15 @@ export default function LoginPage({ notice, onLogin }: LoginPageProps) {
             onChange={(e) => setPassword(e.target.value)}
             className="h-11 rounded-xl border border-dc-border bg-dc-canvas px-3 font-sans text-dc-ink"
             autoComplete="current-password"
+            required
           />
         </label>
         {notice ? <p className="m-0 text-sm text-dc-warn-ink">{notice}</p> : null}
-        {error ? <p className="m-0 text-sm text-dc-crit">{error}</p> : null}
+        {error ? (
+          <p className="m-0 text-sm text-dc-crit" role="alert">
+            {error}
+          </p>
+        ) : null}
         <button
           type="submit"
           disabled={busy}

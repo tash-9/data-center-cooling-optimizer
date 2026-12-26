@@ -16,11 +16,13 @@ export function useDashboard(enabled: boolean, nodeId: string, range: ChartRange
   const [thresholds, setThresholds] = useState<Thresholds | null>(null);
   const [error, setError] = useState("");
   const [requestFailed, setRequestFailed] = useState(false);
+  const [loading, setLoading] = useState(false);
   const seq = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
     const id = ++seq.current;
+    setLoading(true);
     try {
       const [readingData, alertData, thresholdData] = await Promise.all([
         api.readings(nodeId || undefined, RANGE_HOURS[range]),
@@ -38,34 +40,66 @@ export function useDashboard(enabled: boolean, nodeId: string, range: ChartRange
       if (id !== seq.current) return;
       setRequestFailed(true);
       setError(err instanceof Error ? err.message : "request failed");
+    } finally {
+      if (id === seq.current) setLoading(false);
     }
   }, [enabled, nodeId, range]);
 
   const refreshReport = useCallback(async () => {
     if (!enabled) return;
     try {
-      const reportData = await api.reports();
+      const reportData = await api.reports(nodeId || undefined);
       setReport(reportData);
     } catch (err) {
       setError(err instanceof Error ? err.message : "request failed");
     }
-  }, [enabled]);
+  }, [enabled, nodeId]);
 
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => {
-      void refresh();
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [refresh]);
+    setReadings(null);
+    setAlerts([]);
+    setOpenAlertCount(0);
+    setReport(null);
+    setError("");
+    setRequestFailed(false);
+  }, [nodeId]);
 
   useEffect(() => {
-    void refreshReport();
-    const timer = setInterval(() => {
-      void refreshReport();
-    }, 60_000);
-    return () => clearInterval(timer);
-  }, [refreshReport]);
+    if (!enabled) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const loop = async () => {
+      if (cancelled) return;
+      if (!document.hidden) await refresh();
+      if (!cancelled) timer = window.setTimeout(() => void loop(), 5000);
+    };
+    void loop();
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [enabled, refresh]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const loop = async () => {
+      if (cancelled) return;
+      if (!document.hidden) await refreshReport();
+      if (!cancelled) timer = window.setTimeout(() => void loop(), 60_000);
+    };
+    void loop();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [enabled, refreshReport]);
 
   return {
     readings,
@@ -75,6 +109,7 @@ export function useDashboard(enabled: boolean, nodeId: string, range: ChartRange
     thresholds,
     error,
     requestFailed,
+    loading,
     refresh,
     refreshReport,
     setThresholds,

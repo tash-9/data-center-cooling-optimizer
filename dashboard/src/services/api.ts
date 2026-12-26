@@ -33,7 +33,19 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...(options.headers as Record<string, string> | undefined),
   };
   if (session.token) headers.Authorization = `Bearer ${session.token}`;
-  const response = await fetch(`/api${path}`, { ...options, headers });
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, { ...options, headers, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("Cannot reach the server");
+    }
+    throw new Error("Cannot reach the server");
+  } finally {
+    window.clearTimeout(timer);
+  }
   const data = (await response.json().catch(() => ({}))) as { detail?: string };
   if (response.status === 401 && !path.startsWith("/auth/login")) {
     clearSession();
@@ -73,8 +85,16 @@ export const api = {
   readings: (nodeId?: string, hours?: number) => request<ReadingsResponse>(readingsQuery(nodeId, hours)),
   alerts: (nodeId?: string) =>
     request<AlertsResponse>(nodeId ? `/alerts?node_id=${encodeURIComponent(nodeId)}` : "/alerts"),
-  reports: (fmt = "json") => request<ReportResponse>(`/reports?fmt=${encodeURIComponent(fmt)}`),
-  downloadReport: () => request<ReportResponse>("/reports?fmt=text"),
+  reports: (nodeId?: string, fmt = "json") => {
+    const params = new URLSearchParams({ fmt });
+    if (nodeId) params.set("node_id", nodeId);
+    return request<ReportResponse>(`/reports?${params.toString()}`);
+  },
+  downloadReport: (nodeId?: string) => {
+    const params = new URLSearchParams({ fmt: "text" });
+    if (nodeId) params.set("node_id", nodeId);
+    return request<ReportResponse>(`/reports?${params.toString()}`);
+  },
   thresholds: () => request<Thresholds>("/thresholds"),
   saveThresholds: (payload: Thresholds) =>
     request<Thresholds>("/thresholds", { method: "PUT", body: JSON.stringify(payload) }),

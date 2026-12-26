@@ -20,7 +20,7 @@ export interface NodeSummary {
   humidity_pct: number | null;
   recorded_at: string | null;
   received_at?: string | null;
-  status: "ok" | "warning" | "critical";
+  status: "ok" | "warning" | "critical" | "stale";
 }
 
 export interface ReadingsResponse {
@@ -29,6 +29,7 @@ export interface ReadingsResponse {
   nodes: NodeSummary[];
   readings: Reading[];
   latest_reading?: Reading | null;
+  room_status?: { severity: string; open_alerts: number } | null;
   latest_prediction: {
     predicted_temp_c: number;
     model_name: string;

@@ -61,14 +61,14 @@ export default function TemperatureChart({
               stroke={tick.value === critC ? "#e07a7a" : tick.value === warnC ? "#b0893e" : "#243238"}
               strokeDasharray={tick.value === warnC ? "5 4" : undefined}
             />
-            <text x={40} y={tick.y} textAnchor="end" dominantBaseline="middle" fill="#93a4a8" fontSize="11">
+            <text x={40} y={tick.labelY} textAnchor="end" dominantBaseline="middle" fill="#93a4a8" fontSize="11">
               {tick.label}
             </text>
           </g>
         ))}
         {chart.xTicks.map((tick) => (
           <text
-            key={`${tick.label}-${tick.x}`}
+            key={tick.key}
             x={tick.x}
             y={chart.height - 10}
             textAnchor="middle"
@@ -102,20 +102,29 @@ export default function TemperatureChart({
             ) : null}
             {chart.points.map((point) => (
               <circle
-                key={`${point.time}-${point.forecast ? "f" : "m"}`}
+                key={point.key}
                 cx={point.x}
                 cy={point.y}
                 r={compact ? 3 : 4}
                 fill={point.forecast ? "#0e1418" : "#3aa39a"}
                 stroke="#3aa39a"
+                tabIndex={0}
+                role="img"
+                aria-label={point.label}
                 onMouseEnter={() => setHover(point.label)}
                 onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(point.label)}
+                onBlur={() => setHover(null)}
               >
                 <title>{point.label}</title>
               </circle>
             ))}
           </>
-        ) : null}
+        ) : (
+          <text x={chart.width / 2} y={chart.height / 2} textAnchor="middle" fill="#93a4a8" fontSize="13">
+            No readings in this period. Try a longer range.
+          </text>
+        )}
       </svg>
       {hover ? (
         <p className="pointer-events-none absolute right-3 top-3 m-0 rounded-lg bg-dc-navy px-2 py-1 text-xs text-dc-ink ring-1 ring-dc-line">
@@ -123,7 +132,8 @@ export default function TemperatureChart({
         </p>
       ) : null}
       <p className="mt-2 mb-0 text-[13px] text-dc-muted">
-        Solid line is measured temperature. Dashed line is the 15 minute forecast.
+        Solid line is measured temperature. Dashed line is the 15 minute forecast. Use View as table to read every
+        value.
       </p>
     </div>
   );

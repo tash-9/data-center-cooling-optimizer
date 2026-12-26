@@ -6,6 +6,7 @@ export interface ChartPoint {
   label: string;
   temperature: number;
   time: number;
+  key: string;
   forecast?: boolean;
 }
 
@@ -16,8 +17,8 @@ export interface TemperatureChartModel {
   areaPath: string;
   forecastPath: string;
   points: ChartPoint[];
-  yTicks: Array<{ value: number; y: number; label: string }>;
-  xTicks: Array<{ x: number; label: string }>;
+  yTicks: Array<{ value: number; y: number; labelY: number; label: string }>;
+  xTicks: Array<{ x: number; label: string; key: string }>;
   warnY: number;
   critY: number;
   forecastX: number | null;
@@ -64,6 +65,7 @@ export function buildTemperatureChart(
     y: yFor(reading.temperature_c),
     temperature: reading.temperature_c,
     time: times[index],
+    key: reading.reading_id,
     label: `${reading.temperature_c.toFixed(1)} °C · ${new Date(times[index]).toLocaleTimeString()}`,
   }));
 
@@ -87,6 +89,7 @@ export function buildTemperatureChart(
       temperature: forecastC,
       time: forecastTime,
       forecast: true,
+      key: `forecast-${lastTime}`,
       label: `Forecast ${forecastC.toFixed(1)} °C · +15 min`,
     });
   }
@@ -96,12 +99,20 @@ export function buildTemperatureChart(
     .map((value) => ({
       value,
       y: yFor(value),
+      labelY: yFor(value),
       label: `${value} °C`,
-    }));
+    }))
+    .sort((left, right) => left.y - right.y);
+  for (let index = 1; index < yTicks.length; index += 1) {
+    if (yTicks[index].labelY - yTicks[index - 1].labelY < 14) {
+      yTicks[index].labelY = yTicks[index - 1].labelY + 14;
+    }
+  }
 
-  const xTicks = [start, start + span / 2, end].map((time) => ({
+  const xTicks = [start, start + span / 2, end].map((time, index) => ({
     x: xFor(time),
     label: new Date(time).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }),
+    key: `tick-${index}`,
   }));
 
   const first = readings[0];
