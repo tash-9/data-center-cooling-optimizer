@@ -4,6 +4,7 @@ import { PredictionModule } from "../prediction/service";
 import { RecommendationService } from "../recommendation/service";
 import { Report } from "../../domain/models";
 import { ReportBuilder } from "./builder";
+import { ForecastComparer, ForecastComparison } from "./comparison";
 import { ReportGroup, ReportLeaf, temperatureTree } from "./composite";
 
 interface ReportData {
@@ -14,6 +15,7 @@ interface ReportData {
   tree: ReportGroup;
   prediction: ReturnType<PredictionModule["latest"]>;
   recommendation: ReturnType<RecommendationService["latest"]>;
+  comparison: ForecastComparison | null;
 }
 
 function temperatureStats(values: number[]): { min: number; max: number; avg: number } | null {
@@ -51,15 +53,16 @@ export abstract class ReportGenerator {
     protected readonly prediction: PredictionModule,
     protected readonly recommendation: RecommendationService,
     protected readonly alerts: AlertService,
+    protected readonly comparer: ForecastComparer,
   ) {}
 
-  generate(hours = 1): Report {
-    const data = this.load(hours);
+  async generate(hours = 1): Promise<Report> {
+    const data = await this.load(hours);
     const summary = this.summarize(data);
     return this.render(data, summary);
   }
 
-  protected load(hours: number): ReportData {
+  protected async load(hours: number): Promise<ReportData> {
     const end = new Date();
     const start = new Date(end.getTime() - hours * 3600_000);
     const readings = this.monitoring.recentSince(hours, undefined, 3000);
@@ -77,6 +80,7 @@ export abstract class ReportGenerator {
       tree,
       prediction: this.prediction.latest(),
       recommendation: this.recommendation.latest(),
+      comparison: await this.comparer.load(),
     };
   }
 
@@ -120,6 +124,7 @@ export abstract class ReportGenerator {
         message: alert.message,
         status: alert.status,
       })),
+      forecast_comparison: data.comparison,
     };
   }
 
@@ -152,6 +157,23 @@ export abstract class ReportGenerator {
       );
     } else {
       lines.push("No forecast yet.");
+    }
+
+    lines.push("", "Forecast comparison");
+    if (data.comparison) {
+      const methods = data.comparison.methods;
+      lines.push(
+        `Same held-out test data, ${data.comparison.horizon_minutes} minute horizon, ${methods.linear.samples} samples.`,
+      );
+      lines.push(
+        `Repeat last reading: MAE ${methods.repeat_last_reading.mae.toFixed(3)} °C, RMSE ${methods.repeat_last_reading.rmse.toFixed(3)} °C`,
+      );
+      lines.push(`Linear: MAE ${methods.linear.mae.toFixed(3)} °C, RMSE ${methods.linear.rmse.toFixed(3)} °C`);
+      lines.push(
+        `Random Forest: MAE ${methods.forest.mae.toFixed(3)} °C, RMSE ${methods.forest.rmse.toFixed(3)} °C`,
+      );
+    } else {
+      lines.push("Forecast comparison is not available.");
     }
 
     lines.push("", "Cooling recommendation");

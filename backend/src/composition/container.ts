@@ -22,6 +22,7 @@ import { ReadingPipelineFacade } from "../application/ingest";
 import { MonitoringService } from "../application/monitoring/service";
 import { PredictionModule } from "../application/prediction/service";
 import { RecommendationService } from "../application/recommendation/service";
+import { ForecastComparer } from "../application/reporting/comparison";
 import { ReportingService } from "../application/reporting/service";
 import { AppConfig, loadConfig } from "../core/config";
 import { metrics } from "../core/observe";
@@ -182,7 +183,13 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     const limits = thresholds.get();
     return latest.temperatureC < limits.tempWarnC && latest.humidityPct < limits.humidityWarnPct;
   });
-  const reporting = new ReportingService(monitoring, prediction, recommendation, alerts);
+  const reporting = new ReportingService(
+    monitoring,
+    prediction,
+    recommendation,
+    alerts,
+    new ForecastComparer(config.predictionUrl, config.serviceKey),
+  );
   const ingest = new ReadingPipelineFacade(monitoring, prediction, anomaly, recommendation, alerts);
   const commands = new CommandInvoker();
 

@@ -103,10 +103,21 @@ test("normal reading, duplicate, spike, and report pipeline", async () => {
     assert.equal(spikeBody.recommendation.action, "increase_cooling");
 
     const report = await fetch(`${baseUrl}/reports`, { headers: authHeaders(token) });
-    const reportBody = (await report.json()) as { summary: string; charts: string[]; body: { reading_count: number } };
+    const reportBody = (await report.json()) as {
+      summary: string;
+      charts: string[];
+      body: {
+        reading_count: number;
+        forecast_comparison: { same_test_data: boolean; methods: Record<string, { mae: number }> };
+      };
+    };
     assert.ok(reportBody.summary);
     assert.ok(reportBody.charts.includes("temperature"));
     assert.equal(reportBody.body.reading_count, 2);
+    assert.equal(reportBody.body.forecast_comparison.same_test_data, true);
+    assert.ok(reportBody.body.forecast_comparison.methods.repeat_last_reading);
+    assert.ok(reportBody.body.forecast_comparison.methods.linear);
+    assert.ok(reportBody.body.forecast_comparison.methods.forest);
   } finally {
     server.close();
   }

@@ -51,3 +51,19 @@ def test_metrics_are_available() -> None:
     response = client.get("/metrics")
     assert response.status_code == 200
     assert "requests_total" in response.json()
+
+
+def test_compare_uses_the_same_test_data_for_three_methods() -> None:
+    denied = client.get("/compare")
+    assert denied.status_code == 401
+    response = client.get("/compare", headers=AUTH)
+    assert response.status_code == 200
+    body = response.json()
+    methods = body["methods"]
+    assert body["same_test_data"] is True
+    assert set(methods) == {"repeat_last_reading", "linear", "forest"}
+    samples = {methods[name]["samples"] for name in methods}
+    assert len(samples) == 1
+    assert methods["repeat_last_reading"]["mae"] >= 0
+    assert methods["linear"]["mae"] >= 0
+    assert methods["forest"]["mae"] >= 0

@@ -278,9 +278,9 @@ export function createApp(app: Express, container: Container): void {
     }
   });
 
-  app.get("/reports", (req: AuthedRequest, res: Response) => {
+  app.get("/reports", async (req: AuthedRequest, res: Response) => {
     try {
-      const report = container.reporting.buildReport(parseHours(req.query.hours), parseFormat(req.query.fmt));
+      const report = await container.reporting.buildReport(parseHours(req.query.hours), parseFormat(req.query.fmt));
       const payload: Record<string, unknown> = {
         title: report.title,
         period_start: report.periodStart.toISOString(),

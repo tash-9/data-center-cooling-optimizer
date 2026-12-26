@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from ml.evaluate import compare_forecasts  # noqa: E402
 from ml.factory.prediction_creator import creator_from_config  # noqa: E402
 
 app = FastAPI(title="Data Center Prediction Service")
@@ -25,6 +26,7 @@ SERVICES = {
 }
 DEFAULT_MODEL = os.getenv("PREDICTION_MODEL", "linear").lower()
 MAX_TEMPERATURES = 120
+COMPARISON = compare_forecasts()
 INSTANCE = os.getenv("INSTANCE_ID") or socket.gethostname()
 METRICS = {
     "requests_total": 0,
@@ -108,6 +110,12 @@ def health() -> dict[str, str]:
 @app.get("/metrics")
 def metrics() -> dict[str, int | float | str]:
     return {"instance": INSTANCE, **METRICS}
+
+
+@app.get("/compare")
+def compare(request: Request) -> dict[str, object]:
+    require_service_key(request)
+    return COMPARISON
 
 
 @app.post("/predict")

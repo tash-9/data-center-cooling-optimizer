@@ -1,3 +1,4 @@
+from ml.evaluate import compare_forecasts
 from ml.factory.prediction_creator import (
     LinearRegressionPredictionService,
     RandomForestPredictionService,
@@ -32,3 +33,12 @@ def test_predictors_share_the_temperature_interface() -> None:
 def test_linear_forecast_stays_near_latest_reading_after_a_spike() -> None:
     forecast = LinearRegressionPredictor().predict_next_15_min([24.2, 33.4])
     assert 29.4 <= forecast <= 37.4
+
+
+def test_forecast_comparison_uses_one_held_out_series() -> None:
+    result = compare_forecasts()
+    methods = result["methods"]
+    assert result["same_test_data"] is True
+    assert methods["repeat_last_reading"]["samples"] == methods["linear"]["samples"]
+    assert methods["linear"]["samples"] == methods["forest"]["samples"]
+    assert methods["linear"]["samples"] > 100

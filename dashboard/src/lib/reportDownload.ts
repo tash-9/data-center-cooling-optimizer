@@ -51,6 +51,8 @@ export function buildReadableReport(payload: ReportResponse): string {
   const temperature = asRecord(body?.temperature);
   const prediction = asRecord(body?.latest_prediction);
   const recommendation = asRecord(body?.latest_recommendation);
+  const comparison = asRecord(body?.forecast_comparison);
+  const methods = asRecord(comparison?.methods);
   const alerts = Array.isArray(body?.alerts) ? body.alerts : [];
 
   const lines = [
@@ -80,6 +82,21 @@ export function buildReadableReport(payload: ReportResponse): string {
     );
   } else {
     lines.push("No forecast yet.");
+  }
+
+  lines.push("", "Forecast comparison");
+  const last = asRecord(methods?.repeat_last_reading);
+  const linear = asRecord(methods?.linear);
+  const forest = asRecord(methods?.forest);
+  if (last && linear && forest) {
+    lines.push(
+      `Same held-out test data, ${String(comparison?.horizon_minutes ?? 15)} minute horizon, ${String(linear.samples ?? "")} samples.`,
+    );
+    lines.push(`Repeat last reading: MAE ${String(last.mae)} °C, RMSE ${String(last.rmse)} °C`);
+    lines.push(`Linear: MAE ${String(linear.mae)} °C, RMSE ${String(linear.rmse)} °C`);
+    lines.push(`Random Forest: MAE ${String(forest.mae)} °C, RMSE ${String(forest.rmse)} °C`);
+  } else {
+    lines.push("Forecast comparison is not available.");
   }
 
   lines.push("", "Cooling recommendation");

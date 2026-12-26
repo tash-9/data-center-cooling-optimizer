@@ -222,6 +222,9 @@ test("json and text reports share generation order and include the tree", async 
     assert.equal(textReport.format, "text");
     assert.match(textReport.text, /temperature/i);
     assert.match(textReport.text, /Lowest:/);
+    assert.match(textReport.text, /Forecast comparison/);
+    assert.match(textReport.text, /Repeat last reading/);
+    assert.match(textReport.text, /Random Forest/);
   } finally {
     server.close();
   }
