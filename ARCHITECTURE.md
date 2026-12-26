@@ -48,8 +48,8 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 | Availability | Edge saves every reading in the local buffer before publish. Prediction failure falls back to the last reading |
 | Reliability | Unique reading IDs; cloud ignores duplicates; buffer marked sent only after the broker acknowledges publish; notification de-duplicates by `alertId` and severity; MQTT readings are ingested one at a time |
 | Maintainability | Prediction model chosen in one config line: `PREDICTION_MODEL` |
-| Performance | Forecast uses the scikit-learn model loaded at start-up; HTTP prediction has a 1-second timeout |
-| Security | Gateway and core both require a token except login and health; hashed passwords; admin-only thresholds; MQTT passwords and topic ACLs; secrets in `.env` |
+| Performance | Forecast uses the scikit-learn model loaded at start-up; HTTP prediction times out after 500 ms |
+| Security | Gateway and core both require a token except login and health; hashed passwords; admin-only thresholds; MQTT passwords and topic ACLs; Prediction and Notification require `SERVICE_KEY`; secrets in `.env` |
 | Scalability | Stateless token auth; storage sits behind repositories; Compose runs three prediction copies |
 
 ## Patterns
@@ -198,6 +198,14 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 - MQTT readings are ingested one at a time.
 - Mosquitto requires a password and topic ACL. Secrets and demo passwords come from `.env`.
 - The gateway rate-limits login by IP and other routes by username, and times out a slow upstream.
+- Prediction and Notification reject a missing or invalid `SERVICE_KEY`.
+- Each service writes JSON logs with a `traceId` and exposes `/metrics`.
+- Unknown prediction models return 422. Query values have upper limits.
+
+## Known limits
+
+- The alert normal-reading count lives in memory and resets when the backend restarts.
+- MQTT uses passwords and topic rules. The broker connection has no TLS.
 
 ## ADR-010 — Scale prediction out to three copies
 
@@ -215,7 +223,7 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 
 **Context.** A burst of ingest calls can pile onto Prediction. One slow call should not occupy every worker.
 
-**Decision.** Cap concurrent prediction calls with a bulkhead, retry a failed call twice, keep the 1-second timeout and circuit breaker, then fall back to the last reading. Return value, model name, and duration together so a later call cannot relabel an earlier success as `fallback`.
+**Decision.** Cap concurrent prediction calls with a bulkhead, retry a failed call twice, keep the measured timeout and circuit breaker, then fall back to the last reading. Return value, model name, and duration together so a later call cannot relabel an earlier success as `fallback`.
 
 **Consequences.** Throughput is bounded. A full bulkhead uses the same fallback as an open breaker.
 
@@ -302,3 +310,50 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 **Consequences.**
 - Positive: training and model choice stay in `ml/`, and the core stores the returned value, model name, and duration.
 - Negative: Prediction is now a network dependency, so the core needs the timeout, breaker, and fallback from ADR-008 and ADR-015.
+
+## ADR-018 — Require a service key on Prediction and Notification
+
+**Status:** Accepted with observability and validation.
+
+**Context.** Prediction and Notification sit on the internal Compose network. Any process that can reach those ports could otherwise call `/predict` or read `/notifications`.
+
+**Decision.** We will load `SERVICE_KEY` from the environment. Prediction `/predict` and Notification `/notifications` will reject a missing or invalid `X-Service-Key`. `/health` stays open for Compose checks. The key is not written in source code.
+
+**Consequences.** Local Compose needs `SERVICE_KEY` in `.env`. The gateway adds the key when it proxies `/notifications`. The core adds the key when it calls Prediction.
+
+## ADR-019 — JSON logs with a trace id and a simple metrics page
+
+**Status:** Accepted with observability and validation.
+
+**Context.** A failed ingest needs one id that follows the request from the gateway to the core and Prediction.
+
+**Decision.** Each service writes one JSON log line per request and reuses `X-Trace-Id` when the caller sends one. Each service exposes `/metrics` with request, error, and prediction counters.
+
+**Consequences.** Operators can follow one reading across services. This stays inside the app. Prometheus, Grafana, and OpenTelemetry are not used.
+
+## ADR-020 — Set the prediction timeout from measured latency
+
+**Status:** Accepted with observability and validation.
+
+**Context.** A 1-second timeout was a starting value. Measured `/predict` calls stayed near 10–100 ms, and ingest p99 stayed under 300 ms.
+
+**Decision.** We will time out one prediction call after 500 ms. Retries must finish inside a 1500 ms budget. A slow or dead Prediction copy falls back to the last reading.
+
+**Consequences.** Normal forecasts still succeed. A hung call fails quickly. The API stays inside the gateway timeout.
+
+## ATAM page
+
+The review looks at availability, performance, security, and modifiability.
+
+| Quality | Scenario | Response now | Risk |
+|---|---|---|---|
+| Availability | All three Prediction copies stop | Ingest stores the reading, labels the forecast `fallback`, and the breaker opens after three failures | Fallback is the last reading, not a live model result |
+| Availability | One Prediction copy stops | The remaining copies still answer | Docker DNS spreads calls; no extra proxy is required |
+| Performance | 40 ingest requests at concurrency 4 | About 41 requests/s, p95 129 ms, p99 173 ms, 0 errors | Gateway rate limit is 100 requests per user per minute |
+| Security | A caller reaches Prediction or Notification without `SERVICE_KEY` | The service returns 401 | The key is a shared secret in `.env` |
+| Security | An MQTT client connects with no password | Mosquitto refuses the connection | MQTT has no TLS |
+| Modifiability | A new temperature model is added | Factory Method and `PREDICTION_MODEL` choose it | An unknown model name returns 422 |
+
+Trade-off: availability of the cooling path stays ahead of a perfect forecast. The last-reading fallback keeps alerts moving when Prediction is down.
+
+Open limits: the three-normal-reading resolve count resets on backend restart. MQTT passwords are sent without TLS.

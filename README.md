@@ -16,7 +16,7 @@ data-center-monitoring/
   ml/                      scikit-learn predictors, Factory Method creators, and the Python worker
   dashboard/               React dashboard
   infra/                   Mosquitto config
-  docs/                    Week 6 and Week 8 decision records, plus the Week 8 ATAM page
+  docs/                    reserved folder
 ```
 
 The core backend is a modular monolith. Dependencies point downward only: presentation → application → data access. Concrete classes are wired once in `backend/src/composition/container.ts`.
@@ -35,7 +35,7 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 | Singleton | One shared MQTT connection is used for live publish and buffer replay |
 | Factory Method | `PredictionService.createPredictor()` creates the active model. `PREDICTION_MODEL` selects it |
 | Builder | `ReportBuilder` assembles a report step by step and refuses an incomplete report |
-| Circuit breaker | Three failures open the prediction breaker. After 10 seconds one trial call is allowed |
+| Circuit breaker | Three failures open the prediction breaker. After 10 seconds one trial call is allowed. One call times out after 500 ms |
 | Bulkhead and retry | Concurrent prediction calls are capped. A failed call is retried before fallback |
 | Event-driven alerts | A saved alert is published to `datacenter/events/alert/raised`. Notification reacts without editing `AlertService`. A warning that becomes critical is raised and published again |
 | Security | Gateway login is rate-limited separately from signed-in users. Mosquitto needs a password and topic ACL |
@@ -124,4 +124,4 @@ copy .env.example .env
 docker compose up --build
 ```
 
-Compose publishes the dashboard on port 5173 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network. Prediction starts as three copies. Mosquitto rejects anonymous clients.
+Compose publishes the dashboard on port 5173 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network. Prediction starts as three copies. Mosquitto rejects anonymous clients. Prediction and Notification need `SERVICE_KEY` from `.env`.
