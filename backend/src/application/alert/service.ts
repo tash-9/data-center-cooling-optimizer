@@ -6,7 +6,11 @@ import { AlertMessageWriter } from "./formatter";
 import { AlertPublisher } from "./observers";
 import { stateFor } from "./states";
 
+const RESOLVE_AFTER_NORMAL = 3;
+
 export class AlertService {
+  private readonly normalStreak = new Map<string, number>();
+
   constructor(
     private readonly checker: AlertRuleChecker,
     private readonly formatter: AlertMessageWriter,
@@ -16,10 +20,13 @@ export class AlertService {
 
   handle(reading: SensorReading, anomaly: Anomaly | null): Alert | null {
     if (!this.checker.needsAlert(anomaly) || anomaly === null) {
-      this.resolveOpenForNode(reading.nodeId);
+      const streak = (this.normalStreak.get(reading.nodeId) ?? 0) + 1;
+      this.normalStreak.set(reading.nodeId, streak);
+      if (streak >= RESOLVE_AFTER_NORMAL) this.resolveOpenForNode(reading.nodeId);
       return null;
     }
 
+    this.normalStreak.set(reading.nodeId, 0);
     const kind = alertKindFamily(anomaly.kind);
     for (const open of this.repository.openForNode(reading.nodeId)) {
       if (open.kind !== kind) this.systemResolve(open);
@@ -27,6 +34,7 @@ export class AlertService {
 
     const existing = this.repository.findOpen(reading.nodeId, kind);
     if (existing) {
+      const escalated = existing.severity !== "critical" && anomaly.severity === "critical";
       const updated: Alert = {
         ...existing,
         readingId: reading.readingId,
@@ -34,8 +42,10 @@ export class AlertService {
         message: this.formatter.format(reading, anomaly),
         updatedAt: new Date(),
         count: existing.count + 1,
+        status: escalated ? "raised" : existing.status,
       };
       this.repository.update(updated);
+      if (escalated) this.publisher.publish(updated);
       return updated;
     }
 
