@@ -18,15 +18,24 @@ import {
   UserRepository,
 } from "./interfaces";
 
+function readingKey(nodeId: string, readingId: string): string {
+  return `${nodeId}::${readingId}`;
+}
+
 export class InMemoryReadingRepository implements ReadingRepository {
   private readonly rows = new Map<string, SensorReading>();
   private readonly order: string[] = [];
 
   save(reading: SensorReading): boolean {
-    if (this.rows.has(reading.readingId)) return false;
-    this.rows.set(reading.readingId, { ...reading, receivedAt: reading.receivedAt ?? new Date() });
-    this.order.push(reading.readingId);
+    const key = readingKey(reading.nodeId, reading.readingId);
+    if (this.rows.has(key)) return false;
+    this.rows.set(key, { ...reading, receivedAt: reading.receivedAt ?? new Date() });
+    this.order.push(key);
     return true;
+  }
+
+  get(nodeId: string, readingId: string): SensorReading | null {
+    return this.rows.get(readingKey(nodeId, readingId)) ?? null;
   }
 
   latest(limit = 50): SensorReading[] {
@@ -51,6 +60,20 @@ export class InMemoryReadingRepository implements ReadingRepository {
       if (!nodeId || reading.nodeId === nodeId) return reading;
     }
     return null;
+  }
+
+  statsSince(since: Date, nodeId?: string): { count: number; min: number; max: number; avg: number } | null {
+    const rows = this.byRecordedAt().filter(
+      (reading) => reading.recordedAt >= since && (!nodeId || reading.nodeId === nodeId),
+    );
+    if (!rows.length) return null;
+    const temps = rows.map((reading) => reading.temperatureC);
+    return {
+      count: rows.length,
+      min: Math.min(...temps),
+      max: Math.max(...temps),
+      avg: temps.reduce((sum, value) => sum + value, 0) / temps.length,
+    };
   }
 
   listNodeIds(): string[] {
@@ -103,11 +126,16 @@ export class InMemoryRecommendationRepository implements RecommendationRepositor
     return [...this.rows].reverse().find((row) => row.readingId === readingId) ?? null;
   }
   saveDecision(decision: RecommendationDecision): void {
-    this.decisions = this.decisions.filter((row) => row.readingId !== decision.readingId);
+    this.decisions = this.decisions.filter(
+      (row) => row.readingId !== decision.readingId && !(row.nodeId === decision.nodeId && row.action === decision.action),
+    );
     this.decisions.push(decision);
   }
   decisionFor(readingId: string): RecommendationDecision | null {
     return this.decisions.find((row) => row.readingId === readingId) ?? null;
+  }
+  decisionForNodeAction(nodeId: string, action: string): RecommendationDecision | null {
+    return [...this.decisions].reverse().find((row) => row.nodeId === nodeId && row.action === action) ?? null;
   }
   private decisions: RecommendationDecision[] = [];
 }
@@ -117,8 +145,9 @@ export class InMemoryAlertRepository implements AlertRepository {
   save(alert: Alert): void {
     this.rows.push(alert);
   }
-  latest(limit = 50): Alert[] {
+  latest(limit = 50, nodeId?: string): Alert[] {
     return [...this.rows]
+      .filter((alert) => !nodeId || alert.nodeId === nodeId)
       .sort((left, right) => {
         const leftOpen = left.status === "resolved" ? 1 : 0;
         const rightOpen = right.status === "resolved" ? 1 : 0;
@@ -145,6 +174,10 @@ export class InMemoryAlertRepository implements AlertRepository {
   openForNode(nodeId: string): Alert[] {
     return this.rows.filter((alert) => alert.nodeId === nodeId && alert.status !== "resolved");
   }
+
+  openCount(nodeId?: string): number {
+    return this.rows.filter((alert) => alert.status !== "resolved" && (!nodeId || alert.nodeId === nodeId)).length;
+  }
 }
 
 export class InMemoryThresholdRepository implements ThresholdRepository {
@@ -155,6 +188,13 @@ export class InMemoryThresholdRepository implements ThresholdRepository {
   save(thresholds: Thresholds): void {
     this.thresholds = thresholds;
   }
+  pushUndo(previous: Thresholds, _username: string): void {
+    this.undo.push({ ...previous });
+  }
+  popUndo(): Thresholds | null {
+    return this.undo.pop() ?? null;
+  }
+  private undo: Thresholds[] = [];
 }
 
 export class InMemoryUserRepository implements UserRepository {

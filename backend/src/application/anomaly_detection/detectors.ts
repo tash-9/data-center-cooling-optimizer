@@ -25,7 +25,7 @@ export class ThresholdAnomalyDetector implements AnomalyDetector {
 
   detect(reading: SensorReading, prediction: Prediction, limits: Thresholds): Anomaly[] {
     const found: Anomaly[] = [];
-    if (reading.temperatureC >= limits.tempCritC || prediction.predictedTempC >= limits.tempCritC) {
+    if (reading.temperatureC >= limits.tempCritC) {
       found.push(
         anomaly(
           reading,
@@ -34,7 +34,7 @@ export class ThresholdAnomalyDetector implements AnomalyDetector {
           `Temperature ${reading.temperatureC.toFixed(1)}C / forecast ${prediction.predictedTempC.toFixed(1)}C is critical`,
         ),
       );
-    } else if (reading.temperatureC >= limits.tempWarnC || prediction.predictedTempC >= limits.tempWarnC) {
+    } else if (reading.temperatureC >= limits.tempWarnC) {
       found.push(
         anomaly(
           reading,
@@ -57,18 +57,8 @@ export class ModelAnomalyDetector implements AnomalyDetector {
   readonly name = "model";
 
   detect(reading: SensorReading, prediction: Prediction, limits: Thresholds): Anomaly[] {
-    const found: Anomaly[] = [];
+    const found = new ThresholdAnomalyDetector().detect(reading, prediction, limits);
     const gap = Math.abs(prediction.predictedTempC - reading.temperatureC);
-    if (reading.temperatureC >= limits.tempCritC) {
-      found.push(
-        anomaly(
-          reading,
-          "temperature_spike",
-          "critical",
-          `Model check: temperature ${reading.temperatureC.toFixed(1)}C is critical`,
-        ),
-      );
-    }
     if (gap >= 3) {
       found.push(
         anomaly(

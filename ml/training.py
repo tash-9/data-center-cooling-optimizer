@@ -26,8 +26,10 @@ def build_training_set(seed: int = 13) -> tuple[np.ndarray, np.ndarray]:
             temperature += 6.5
         if step % 400 == 270:
             temperature -= 5.0
-        temperature = min(max(temperature, 20.0), 36.0)
+        temperature = min(max(temperature, 16.0), 42.0)
         series.append(temperature)
+    for steady in (18.0, 22.0, 24.0, 25.4, 26.0, 28.0, 31.0, 34.0):
+        series.extend([steady] * 40)
 
     features: list[np.ndarray] = []
     targets: list[float] = []

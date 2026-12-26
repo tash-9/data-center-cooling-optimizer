@@ -1,4 +1,4 @@
-import { RecommendationRepository, ThresholdRepository } from "../../data_access/interfaces";
+import { ReadingRepository, RecommendationRepository, ThresholdRepository } from "../../data_access/interfaces";
 import {
   Anomaly,
   Prediction,
@@ -11,6 +11,7 @@ export class RecommendationService {
   constructor(
     private readonly recommendations: RecommendationRepository,
     private readonly thresholds: ThresholdRepository,
+    private readonly readings: ReadingRepository,
   ) {}
 
   suggest(reading: SensorReading, prediction: Prediction, anomaly: Anomaly | null): Recommendation {
@@ -20,9 +21,12 @@ export class RecommendationService {
     if (anomaly?.severity === "critical") {
       action = "increase_cooling";
       reason = "Critical temperature: raise cooling immediately.";
-    } else if (prediction.predictedTempC >= limits.tempWarnC || reading.temperatureC >= limits.tempWarnC) {
+    } else if (reading.temperatureC >= limits.tempWarnC) {
       action = "increase_cooling";
-      reason = "Forecast or current temperature is above the warning limit.";
+      reason = "Current temperature is above the warning limit.";
+    } else if (reading.humidityPct >= limits.humidityWarnPct) {
+      action = "reduce_humidity";
+      reason = "Humidity is above the warning limit. Reduce humidity.";
     } else if (reading.workloadPct >= 80) {
       action = "watch_workload";
       reason = "High workload may raise temperature soon. Keep cooling ready.";
@@ -49,6 +53,10 @@ export class RecommendationService {
     return this.recommendations.decisionFor(readingId);
   }
 
+  decisionForNodeAction(nodeId: string, action: string): RecommendationDecision | null {
+    return this.recommendations.decisionForNodeAction(nodeId, action);
+  }
+
   decide(
     readingId: string,
     nodeId: string,
@@ -57,9 +65,14 @@ export class RecommendationService {
   ): RecommendationDecision {
     const recommendation = this.recommendations.forReading(readingId);
     if (!recommendation) throw new Error("recommendation not found");
+    const reading = this.readings.get(nodeId, readingId);
+    if (!reading) throw new Error("node_id does not match the reading");
+    const existing = this.recommendations.decisionFor(readingId);
+    if (existing) throw new Error("recommendation already decided");
     const record: RecommendationDecision = {
       readingId,
       nodeId,
+      action: recommendation.action,
       decision,
       username,
       createdAt: new Date(),

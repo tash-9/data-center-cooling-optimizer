@@ -61,6 +61,13 @@ export class SqliteReadingRepository implements ReadingRepository {
     return Number(result.changes) === 1;
   }
 
+  get(nodeId: string, readingId: string): SensorReading | null {
+    const row = this.db.conn
+      .prepare("SELECT * FROM readings WHERE node_id = ? AND reading_id = ?")
+      .get(nodeId, readingId) as Record<string, string | number> | undefined;
+    return row ? toReading(row) : null;
+  }
+
   latest(limit = 50): SensorReading[] {
     const rows = this.db.conn
       .prepare("SELECT * FROM readings ORDER BY recorded_at DESC LIMIT ?")
@@ -86,6 +93,26 @@ export class SqliteReadingRepository implements ReadingRepository {
           .prepare("SELECT * FROM readings WHERE recorded_at >= ? ORDER BY recorded_at DESC LIMIT ?")
           .all(since.toISOString(), limit) as Array<Record<string, string | number>>);
     return rows.map(toReading).reverse();
+  }
+
+  statsSince(since: Date, nodeId?: string): { count: number; min: number; max: number; avg: number } | null {
+    const row = (
+      nodeId
+        ? this.db.conn
+            .prepare(
+              `SELECT COUNT(*) AS n, MIN(temperature_c) AS min_c, MAX(temperature_c) AS max_c, AVG(temperature_c) AS avg_c
+               FROM readings WHERE recorded_at >= ? AND node_id = ?`,
+            )
+            .get(since.toISOString(), nodeId)
+        : this.db.conn
+            .prepare(
+              `SELECT COUNT(*) AS n, MIN(temperature_c) AS min_c, MAX(temperature_c) AS max_c, AVG(temperature_c) AS avg_c
+               FROM readings WHERE recorded_at >= ?`,
+            )
+            .get(since.toISOString())
+    ) as { n: number; min_c: number | null; max_c: number | null; avg_c: number | null };
+    if (!row || Number(row.n) === 0) return null;
+    return { count: Number(row.n), min: Number(row.min_c), max: Number(row.max_c), avg: Number(row.avg_c) };
   }
 
   newest(nodeId?: string): SensorReading | null {
@@ -243,10 +270,11 @@ export class SqliteRecommendationRepository implements RecommendationRepository 
   saveDecision(decision: RecommendationDecision): void {
     this.db.conn
       .prepare(
-        `INSERT INTO recommendation_decisions (reading_id, node_id, decision, username, created_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO recommendation_decisions (reading_id, node_id, action, decision, username, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(reading_id) DO UPDATE SET
            node_id = excluded.node_id,
+           action = excluded.action,
            decision = excluded.decision,
            username = excluded.username,
            created_at = excluded.created_at`,
@@ -254,6 +282,7 @@ export class SqliteRecommendationRepository implements RecommendationRepository 
       .run(
         decision.readingId,
         decision.nodeId,
+        decision.action,
         decision.decision,
         decision.username,
         decision.createdAt.toISOString(),
@@ -264,10 +293,23 @@ export class SqliteRecommendationRepository implements RecommendationRepository 
     const row = this.db.conn
       .prepare("SELECT * FROM recommendation_decisions WHERE reading_id = ?")
       .get(readingId) as Record<string, string> | undefined;
-    if (!row) return null;
+    return row ? this.toDecision(row) : null;
+  }
+
+  decisionForNodeAction(nodeId: string, action: string): RecommendationDecision | null {
+    const row = this.db.conn
+      .prepare(
+        "SELECT * FROM recommendation_decisions WHERE node_id = ? AND action = ? ORDER BY created_at DESC LIMIT 1",
+      )
+      .get(nodeId, action) as Record<string, string> | undefined;
+    return row ? this.toDecision(row) : null;
+  }
+
+  private toDecision(row: Record<string, string>): RecommendationDecision {
     return {
       readingId: row.reading_id,
       nodeId: row.node_id,
+      action: row.action ?? "",
       decision: row.decision === "declined" ? "declined" : "accepted",
       username: row.username,
       createdAt: parseDate(row.created_at),
@@ -282,8 +324,8 @@ export class SqliteAlertRepository implements AlertRepository {
     this.db.conn
       .prepare(
         `INSERT INTO alerts
-         (alert_id, reading_id, node_id, kind, severity, message, created_at, updated_at, status, occurrence_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (alert_id, reading_id, node_id, kind, severity, message, created_at, updated_at, status, occurrence_count, acknowledged_by, resolved_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         alert.alertId,
@@ -296,17 +338,30 @@ export class SqliteAlertRepository implements AlertRepository {
         alert.updatedAt.toISOString(),
         alert.status,
         alert.count,
+        alert.acknowledgedBy ?? "",
+        alert.resolvedBy ?? "",
       );
   }
 
-  latest(limit = 50): Alert[] {
-    const rows = this.db.conn
-      .prepare(
-        `SELECT * FROM alerts
-         ORDER BY CASE WHEN status = 'resolved' THEN 1 ELSE 0 END, updated_at DESC, created_at DESC
-         LIMIT ?`,
-      )
-      .all(limit) as Array<Record<string, string | number>>;
+  latest(limit = 50, nodeId?: string): Alert[] {
+    const rows = (
+      nodeId
+        ? this.db.conn
+            .prepare(
+              `SELECT * FROM alerts
+               WHERE node_id = ?
+               ORDER BY CASE WHEN status = 'resolved' THEN 1 ELSE 0 END, updated_at DESC, created_at DESC
+               LIMIT ?`,
+            )
+            .all(nodeId, limit)
+        : this.db.conn
+            .prepare(
+              `SELECT * FROM alerts
+               ORDER BY CASE WHEN status = 'resolved' THEN 1 ELSE 0 END, updated_at DESC, created_at DESC
+               LIMIT ?`,
+            )
+            .all(limit)
+    ) as Array<Record<string, string | number>>;
     return rows.map((row) => this.toAlert(row));
   }
 
@@ -322,7 +377,7 @@ export class SqliteAlertRepository implements AlertRepository {
       .prepare(
         `UPDATE alerts SET
            reading_id = ?, node_id = ?, kind = ?, severity = ?, message = ?,
-           updated_at = ?, status = ?, occurrence_count = ?
+           updated_at = ?, status = ?, occurrence_count = ?, acknowledged_by = ?, resolved_by = ?
          WHERE alert_id = ?`,
       )
       .run(
@@ -334,6 +389,8 @@ export class SqliteAlertRepository implements AlertRepository {
         alert.updatedAt.toISOString(),
         alert.status,
         alert.count,
+        alert.acknowledgedBy ?? "",
+        alert.resolvedBy ?? "",
         alert.alertId,
       );
   }
@@ -356,6 +413,15 @@ export class SqliteAlertRepository implements AlertRepository {
     return rows.map((row) => this.toAlert(row));
   }
 
+  openCount(nodeId?: string): number {
+    const row = (
+      nodeId
+        ? this.db.conn.prepare("SELECT COUNT(*) AS n FROM alerts WHERE status != 'resolved' AND node_id = ?").get(nodeId)
+        : this.db.conn.prepare("SELECT COUNT(*) AS n FROM alerts WHERE status != 'resolved'").get()
+    ) as { n: number };
+    return Number(row.n);
+  }
+
   private toAlert(row: Record<string, string | number>): Alert {
     const createdAt = parseDate(String(row.created_at));
     return {
@@ -369,6 +435,8 @@ export class SqliteAlertRepository implements AlertRepository {
       updatedAt: row.updated_at ? parseDate(String(row.updated_at)) : createdAt,
       status: String(row.status ?? "raised"),
       count: Number(row.occurrence_count ?? 1),
+      acknowledgedBy: String(row.acknowledged_by ?? ""),
+      resolvedBy: String(row.resolved_by ?? ""),
     };
   }
 }
@@ -405,6 +473,28 @@ export class SqliteThresholdRepository implements ThresholdRepository {
            humidity_warn_pct = excluded.humidity_warn_pct`,
       )
       .run(thresholds.tempWarnC, thresholds.tempCritC, thresholds.humidityWarnPct);
+  }
+
+  pushUndo(previous: Thresholds, username: string): void {
+    this.db.conn
+      .prepare(
+        `INSERT INTO threshold_undo (temp_warn_c, temp_crit_c, humidity_warn_pct, username, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(previous.tempWarnC, previous.tempCritC, previous.humidityWarnPct, username, new Date().toISOString());
+  }
+
+  popUndo(): Thresholds | null {
+    const row = this.db.conn
+      .prepare("SELECT * FROM threshold_undo ORDER BY id DESC LIMIT 1")
+      .get() as Record<string, string | number> | undefined;
+    if (!row) return null;
+    this.db.conn.prepare("DELETE FROM threshold_undo WHERE id = ?").run(row.id);
+    return {
+      tempWarnC: Number(row.temp_warn_c),
+      tempCritC: Number(row.temp_crit_c),
+      humidityWarnPct: Number(row.humidity_warn_pct),
+    };
   }
 }
 

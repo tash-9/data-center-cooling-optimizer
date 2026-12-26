@@ -21,6 +21,10 @@ export class CachingReadingRepository implements ReadingRepository {
     return inserted;
   }
 
+  get(nodeId: string, readingId: string): SensorReading | null {
+    return this.inner.get(nodeId, readingId);
+  }
+
   latest(limit = 50): SensorReading[] {
     return this.read(`all:${limit}`, () => this.inner.latest(limit));
   }
@@ -35,6 +39,10 @@ export class CachingReadingRepository implements ReadingRepository {
 
   newest(nodeId?: string): SensorReading | null {
     return this.inner.newest(nodeId);
+  }
+
+  statsSince(since: Date, nodeId?: string): { count: number; min: number; max: number; avg: number } | null {
+    return this.inner.statsSince(since, nodeId);
   }
 
   listNodeIds(): string[] {
