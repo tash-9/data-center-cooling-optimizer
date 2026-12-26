@@ -241,6 +241,16 @@ test("bad readings, hours, and thresholds are rejected", async () => {
     const badHours = await fetch(`${baseUrl}/reports?hours=nope`, { headers: authHeaders(token) });
     assert.equal(badHours.status, 400);
 
+    const longHours = await fetch(`${baseUrl}/reports?hours=200`, { headers: authHeaders(token) });
+    assert.equal(longHours.status, 422);
+
+    const longLimit = await fetch(`${baseUrl}/readings?limit=501`, { headers: authHeaders(token) });
+    assert.equal(longLimit.status, 422);
+
+    const metrics = await fetch(`${baseUrl}/metrics`);
+    assert.equal(metrics.status, 200);
+    assert.equal(typeof ((await metrics.json()) as { requests_total: number }).requests_total, "number");
+
     const inverted = await fetch(`${baseUrl}/thresholds`, {
       method: "PUT",
       headers: authHeaders(token),

@@ -62,13 +62,39 @@ export function validateReading(reading: SensorReading): void {
   }
 }
 
+export const MAX_HOURS = 168;
+export const MAX_LIMIT = 500;
+
 export function parseHours(value: unknown): number {
   if (value === undefined || value === null || value === "") return 1;
   const hours = Number(value);
   if (!Number.isFinite(hours) || hours <= 0) {
     throw new Error("hours must be a positive number");
   }
+  if (hours > MAX_HOURS) {
+    throw new Error(`hours must be at most ${MAX_HOURS}`);
+  }
   return hours;
+}
+
+export function parseLimit(value: unknown, fallback = 50, max = MAX_LIMIT): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const limit = Number(value);
+  if (!Number.isFinite(limit) || limit <= 0) {
+    throw new Error("limit must be a positive number");
+  }
+  if (limit > max) {
+    throw new Error(`limit must be at most ${max}`);
+  }
+  return limit;
+}
+
+export function parseFormat(value: unknown): string {
+  const fmt = String(value ?? "json");
+  if (fmt !== "json" && fmt !== "text") {
+    throw new Error("fmt must be json or text");
+  }
+  return fmt;
 }
 
 export function validateThresholds(limits: Thresholds): void {
