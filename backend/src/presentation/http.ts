@@ -20,6 +20,7 @@ function readingPayload(item: SensorReading) {
     humidity_pct: item.humidityPct,
     workload_pct: item.workloadPct,
     recorded_at: item.recordedAt.toISOString(),
+    received_at: (item.receivedAt ?? item.recordedAt).toISOString(),
   };
 }
 
@@ -91,6 +92,11 @@ export function createApp(app: Express, container: Container): void {
         anomaly: result.anomaly
           ? { kind: result.anomaly.kind, severity: result.anomaly.severity, message: result.anomaly.message }
           : null,
+        anomalies: result.anomalies.map((item) => ({
+          kind: item.kind,
+          severity: item.severity,
+          message: item.message,
+        })),
         recommendation: result.recommendation
           ? { action: result.recommendation.action, reason: result.recommendation.reason }
           : null,
@@ -117,16 +123,26 @@ export function createApp(app: Express, container: Container): void {
       const readings = hours
         ? container.monitoring.recentSince(hours, selectedNode || undefined, Math.max(limit, 3000))
         : container.monitoring.recent(limit, selectedNode || undefined);
-      const latest = readings[readings.length - 1];
-      const prediction = latest ? container.prediction.forReading(latest.readingId) : null;
-      const recommendation = latest ? container.recommendation.forReading(latest.readingId) : null;
+      const latestByTime = selectedNode
+        ? container.monitoring.recent(1, selectedNode)[0]
+        : container.monitoring.recent(1)[0];
+      const lastContact = selectedNode
+        ? container.monitoring.newest(selectedNode)
+        : container.monitoring.newest();
+      const latest = latestByTime
+        ? { ...latestByTime, receivedAt: lastContact?.receivedAt ?? latestByTime.receivedAt }
+        : lastContact;
+      const prediction = latestByTime ? container.prediction.forReading(latestByTime.readingId) : null;
+      const recommendation = latestByTime ? container.recommendation.forReading(latestByTime.readingId) : null;
       const decision = recommendation ? container.recommendation.decisionFor(recommendation.readingId) : null;
       const limits = container.thresholds.get();
       res.json({
         count: readings.length,
         selected_node_id: selectedNode || null,
+        latest_reading: latest ? readingPayload(latest) : null,
         nodes: nodeIds.map((nodeId) => {
           const nodeLatest = container.monitoring.recent(1, nodeId)[0];
+          const lastHeard = container.monitoring.newest(nodeId);
           const temp = nodeLatest?.temperatureC;
           const status =
             temp === undefined
@@ -141,6 +157,7 @@ export function createApp(app: Express, container: Container): void {
             temperature_c: nodeLatest?.temperatureC ?? null,
             humidity_pct: nodeLatest?.humidityPct ?? null,
             recorded_at: nodeLatest?.recordedAt.toISOString() ?? null,
+            received_at: lastHeard ? (lastHeard.receivedAt ?? lastHeard.recordedAt).toISOString() : null,
             status,
           };
         }),

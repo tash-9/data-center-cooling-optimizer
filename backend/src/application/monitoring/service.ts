@@ -26,9 +26,12 @@ export class MonitoringService {
     return this.readings.listNodeIds();
   }
 
+  newest(nodeId?: string): SensorReading | null {
+    return this.readings.newest(nodeId);
+  }
+
   latestNodeId(): string | null {
-    const latest = this.readings.latest(1)[0];
-    return latest?.nodeId ?? null;
+    return this.readings.newest()?.nodeId ?? null;
   }
 
   count(): number {

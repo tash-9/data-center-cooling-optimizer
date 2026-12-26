@@ -31,7 +31,12 @@ function toReading(row: Record<string, string | number>): SensorReading {
     humidityPct: Number(row.humidity_pct),
     workloadPct: Number(row.workload_pct),
     recordedAt: parseDate(String(row.recorded_at)),
+    receivedAt: parseDate(String(row.received_at || row.recorded_at)),
   };
+}
+
+function receivedAtIso(reading: SensorReading): string {
+  return (reading.receivedAt ?? new Date()).toISOString();
 }
 
 export class SqliteReadingRepository implements ReadingRepository {
@@ -41,8 +46,8 @@ export class SqliteReadingRepository implements ReadingRepository {
     const result = this.db.conn
       .prepare(
         `INSERT OR IGNORE INTO readings
-         (reading_id, node_id, temperature_c, humidity_pct, workload_pct, recorded_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+         (reading_id, node_id, temperature_c, humidity_pct, workload_pct, recorded_at, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         reading.readingId,
@@ -51,6 +56,7 @@ export class SqliteReadingRepository implements ReadingRepository {
         reading.humidityPct,
         reading.workloadPct,
         reading.recordedAt.toISOString(),
+        receivedAtIso(reading),
       );
     return Number(result.changes) === 1;
   }
@@ -80,6 +86,19 @@ export class SqliteReadingRepository implements ReadingRepository {
           .prepare("SELECT * FROM readings WHERE recorded_at >= ? ORDER BY recorded_at DESC LIMIT ?")
           .all(since.toISOString(), limit) as Array<Record<string, string | number>>);
     return rows.map(toReading).reverse();
+  }
+
+  newest(nodeId?: string): SensorReading | null {
+    const row = (
+      nodeId
+        ? this.db.conn
+            .prepare(
+              "SELECT * FROM readings WHERE node_id = ? ORDER BY received_at DESC, recorded_at DESC LIMIT 1",
+            )
+            .get(nodeId)
+        : this.db.conn.prepare("SELECT * FROM readings ORDER BY received_at DESC, recorded_at DESC LIMIT 1").get()
+    ) as Record<string, string | number> | undefined;
+    return row ? toReading(row) : null;
   }
 
   listNodeIds(): string[] {

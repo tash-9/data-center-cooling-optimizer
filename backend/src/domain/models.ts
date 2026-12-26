@@ -5,7 +5,10 @@ export interface SensorReading {
   humidityPct: number;
   workloadPct: number;
   recordedAt: Date;
+  receivedAt?: Date;
 }
+
+export const MAX_FUTURE_SKEW_MS = 5 * 60_000;
 
 function requiredText(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim() === "") {
@@ -39,6 +42,7 @@ export function parseReading(body: Record<string, unknown>): SensorReading {
     humidityPct: requiredFinite(body.humidity_pct, "humidity_pct"),
     workloadPct: requiredFinite(body.workload_pct, "workload_pct"),
     recordedAt,
+    receivedAt: new Date(),
   };
   validateReading(reading);
   return reading;
@@ -59,6 +63,9 @@ export function validateReading(reading: SensorReading): void {
   }
   if (!(reading.recordedAt instanceof Date) || Number.isNaN(reading.recordedAt.getTime())) {
     throw new Error("recorded_at is invalid");
+  }
+  if (reading.recordedAt.getTime() > Date.now() + MAX_FUTURE_SKEW_MS) {
+    throw new Error("recorded_at is too far in the future");
   }
 }
 

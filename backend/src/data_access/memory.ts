@@ -24,27 +24,33 @@ export class InMemoryReadingRepository implements ReadingRepository {
 
   save(reading: SensorReading): boolean {
     if (this.rows.has(reading.readingId)) return false;
-    this.rows.set(reading.readingId, reading);
+    this.rows.set(reading.readingId, { ...reading, receivedAt: reading.receivedAt ?? new Date() });
     this.order.push(reading.readingId);
     return true;
   }
 
   latest(limit = 50): SensorReading[] {
-    return this.order.slice(-limit).map((id) => this.rows.get(id)!);
+    return this.byRecordedAt().slice(-limit);
   }
 
   latestForNode(nodeId: string, limit = 50): SensorReading[] {
-    return this.order
-      .map((id) => this.rows.get(id)!)
+    return this.byRecordedAt()
       .filter((reading) => reading.nodeId === nodeId)
       .slice(-limit);
   }
 
   latestSince(since: Date, nodeId?: string, limit = 500): SensorReading[] {
-    return this.order
-      .map((id) => this.rows.get(id)!)
+    return this.byRecordedAt()
       .filter((reading) => reading.recordedAt >= since && (!nodeId || reading.nodeId === nodeId))
       .slice(-limit);
+  }
+
+  newest(nodeId?: string): SensorReading | null {
+    for (let index = this.order.length - 1; index >= 0; index -= 1) {
+      const reading = this.rows.get(this.order[index])!;
+      if (!nodeId || reading.nodeId === nodeId) return reading;
+    }
+    return null;
   }
 
   listNodeIds(): string[] {
@@ -53,6 +59,12 @@ export class InMemoryReadingRepository implements ReadingRepository {
 
   count(): number {
     return this.rows.size;
+  }
+
+  private byRecordedAt(): SensorReading[] {
+    return this.order
+      .map((id) => this.rows.get(id)!)
+      .sort((left, right) => left.recordedAt.getTime() - right.recordedAt.getTime());
   }
 }
 

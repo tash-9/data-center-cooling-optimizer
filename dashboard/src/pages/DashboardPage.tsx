@@ -65,14 +65,15 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
   const [now, setNow] = useState(Date.now());
 
   const readingList = readings?.readings ?? [];
-  const latest = readingList[readingList.length - 1];
+  const latest = readings?.latest_reading ?? readingList[readingList.length - 1];
   const forecast = readings?.latest_prediction?.predicted_temp_c;
   const warnLimit = thresholds?.temp_warn_c ?? 27;
   const critLimit = thresholds?.temp_crit_c ?? 32;
   const humidityLimit = thresholds?.humidity_warn_pct ?? 70;
   const selectedNode = nodeId || readings?.selected_node_id || latest?.node_id || "";
-  const freshness = freshnessKind(latest?.recorded_at, requestFailed, now);
-  const freshnessText = freshnessLabel(freshness, latest?.recorded_at, now);
+  const freshnessStamp = latest?.received_at ?? latest?.recorded_at;
+  const freshness = freshnessKind(freshnessStamp, requestFailed, now);
+  const freshnessText = freshnessLabel(freshness, freshnessStamp, now);
   const parsedThresholds = parseThresholdDraft(thresholdDraft);
   const criticalOpen = alerts.some(
     (alert) => alert.severity.toLowerCase().includes("crit") && (alert.status || "raised") !== "resolved",

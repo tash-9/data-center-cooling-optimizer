@@ -33,6 +33,10 @@ export class CachingReadingRepository implements ReadingRepository {
     return this.inner.latestSince(since, nodeId, limit);
   }
 
+  newest(nodeId?: string): SensorReading | null {
+    return this.inner.newest(nodeId);
+  }
+
   listNodeIds(): string[] {
     return this.inner.listNodeIds();
   }

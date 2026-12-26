@@ -14,6 +14,7 @@ export interface ReadingRepository {
   latest(limit?: number): SensorReading[];
   latestForNode(nodeId: string, limit?: number): SensorReading[];
   latestSince(since: Date, nodeId?: string, limit?: number): SensorReading[];
+  newest(nodeId?: string): SensorReading | null;
   listNodeIds(): string[];
   count(): number;
 }

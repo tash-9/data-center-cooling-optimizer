@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS readings (
   temperature_c REAL NOT NULL,
   humidity_pct REAL NOT NULL,
   workload_pct REAL NOT NULL,
-  recorded_at TEXT NOT NULL
+  recorded_at TEXT NOT NULL,
+  received_at TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS predictions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -98,5 +99,10 @@ export class SqliteDatabase {
     if (!predictionColumns.some((column) => column.name === "duration_ms")) {
       this.conn.exec("ALTER TABLE predictions ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0");
     }
+    const readingColumns = this.conn.prepare("PRAGMA table_info(readings)").all() as Array<{ name: string }>;
+    if (!readingColumns.some((column) => column.name === "received_at")) {
+      this.conn.exec("ALTER TABLE readings ADD COLUMN received_at TEXT NOT NULL DEFAULT ''");
+    }
+    this.conn.exec("UPDATE readings SET received_at = recorded_at WHERE received_at = ''");
   }
 }
