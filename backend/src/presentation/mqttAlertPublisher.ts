@@ -1,6 +1,7 @@
 import mqtt from "mqtt";
 import { Alert } from "../domain/models";
 import { AlertObserver } from "../application/alert/observers";
+import { mqttConnectOptions } from "./mqttOptions";
 
 export class MqttAlertPublisher implements AlertObserver {
   private client: mqtt.MqttClient | null = null;
@@ -9,14 +10,15 @@ export class MqttAlertPublisher implements AlertObserver {
     private readonly host: string,
     private readonly port: number,
     private readonly topic: string,
+    private readonly username = "",
+    private readonly password = "",
   ) {}
 
   start(): void {
-    this.client = mqtt.connect(`mqtt://${this.host}:${this.port}`, {
-      clientId: "cloud-alert-publisher",
-      clean: false,
-      reconnectPeriod: 2000,
-    });
+    this.client = mqtt.connect(
+      `mqtt://${this.host}:${this.port}`,
+      mqttConnectOptions("cloud-alert-publisher", this.username, this.password, false),
+    );
     this.client.on("error", (error) => {
       console.error(`alert mqtt error: ${error.message}`);
     });
@@ -27,6 +29,8 @@ export class MqttAlertPublisher implements AlertObserver {
     const payload = JSON.stringify({
       alert_id: alert.alertId,
       reading_id: alert.readingId,
+      node_id: alert.nodeId,
+      kind: alert.kind,
       severity: alert.severity,
       message: alert.message,
       status: alert.status,

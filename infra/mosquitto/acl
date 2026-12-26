@@ -1,0 +1,12 @@
+user edge
+topic write datacenter/room1/readings
+topic write datacenter/+/readings
+
+user backend
+topic read datacenter/room1/readings
+topic read datacenter/+/readings
+topic write datacenter/events/alert/raised
+topic write healthcheck/ping
+
+user notification
+topic read datacenter/events/alert/raised

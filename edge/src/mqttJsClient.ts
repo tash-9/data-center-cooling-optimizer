@@ -5,12 +5,19 @@ export class MqttJsClient implements MqttClientPort {
   private client: mqtt.MqttClient | null = null;
   private connected = false;
 
+  constructor(
+    private readonly username = "",
+    private readonly password = "",
+  ) {}
+
   async connect(host: string, port: number, clientId: string): Promise<boolean> {
     if (!this.client) {
       this.client = mqtt.connect(`mqtt://${host}:${port}`, {
         clientId,
         reconnectPeriod: 2000,
         clean: true,
+        ...(this.username ? { username: this.username } : {}),
+        ...(this.password ? { password: this.password } : {}),
       });
       this.client.on("connect", () => {
         this.connected = true;

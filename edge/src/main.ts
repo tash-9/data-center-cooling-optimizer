@@ -12,30 +12,28 @@ async function main(): Promise<void> {
   const host = process.env.MQTT_HOST ?? "localhost";
   const port = Number(process.env.MQTT_PORT ?? "1883");
   const interval = Number(process.env.INTERVAL_SECONDS ?? "10") * 1000;
+  const username = process.env.MQTT_USERNAME ?? "";
+  const password = process.env.MQTT_PASSWORD ?? "";
   const dbPath = process.env.EDGE_DB ?? path.join(__dirname, "..", "data", "edge_buffer.db");
 
   const buffer = new SqliteBuffer(dbPath);
-  const manager = MqttConnectionManager.getInstance(new MqttJsClient());
+  const manager = MqttConnectionManager.getInstance(new MqttJsClient(username, password));
   const publisher = new LoggingPublisher(new RetryingPublisher(manager, 3));
   await publisher.connect(host, port, nodeId);
   const service = new EdgeService(buffer, publisher, topic);
   const simulator = new RoomSimulator(nodeId);
-  let backoff = 1000;
 
   console.log(`edge node ${nodeId} started; interval=${interval / 1000}s`);
   while (true) {
     const reading = simulator.nextReading();
     const sent = await service.handleReading(reading);
+    const replayed = sent ? await service.replayPending() : 0;
     if (sent) {
-      const replayed = await service.replayPending();
-      backoff = 1000;
       console.log(`published ${reading.reading_id} temp=${reading.temperature_c} replayed=${replayed} state=${service.state.name}`);
-      await sleep(interval);
     } else {
-      console.log(`buffered ${reading.reading_id} pending=${buffer.pendingCount()} state=${service.state.name} retry_in=${backoff / 1000}s`);
-      await sleep(backoff);
-      backoff = Math.min(backoff * 2, 30_000);
+      console.log(`buffered ${reading.reading_id} pending=${buffer.pendingCount()} state=${service.state.name}`);
     }
+    await sleep(interval);
   }
 }
 

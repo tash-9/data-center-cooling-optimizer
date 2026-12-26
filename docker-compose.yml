@@ -1,13 +1,22 @@
 services:
   mosquitto:
-    image: eclipse-mosquitto:2
+    build:
+      context: ./infra/mosquitto
+      dockerfile: Dockerfile
     ports:
       - "1883:1883"
+    environment:
+      MQTT_EDGE_PASSWORD: ${MQTT_EDGE_PASSWORD}
+      MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD}
+      MQTT_NOTIFICATION_PASSWORD: ${MQTT_NOTIFICATION_PASSWORD}
     volumes:
-      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
       - mosquitto-data:/mosquitto/data
     healthcheck:
-      test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-p", "1883", "-t", "healthcheck/ping", "-m", "ok"]
+      test:
+        [
+          "CMD-SHELL",
+          "mosquitto_pub -h 127.0.0.1 -p 1883 -u backend -P $$MQTT_BACKEND_PASSWORD -t healthcheck/ping -m ok",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -21,6 +30,8 @@ services:
       PREDICTION_MODEL: linear
     expose:
       - "8001"
+    deploy:
+      replicas: 3
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
       interval: 5s
@@ -39,13 +50,20 @@ services:
       SQLITE_PATH: /data/cooling.db
       PREDICTION_MODEL: linear
       PREDICTION_URL: http://prediction:8001
+      PREDICTION_BULKHEAD: ${PREDICTION_BULKHEAD:-8}
+      PREDICTION_RETRIES: ${PREDICTION_RETRIES:-2}
       MQTT_ENABLED: "true"
       MQTT_EVENTS_ENABLED: "true"
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
       MQTT_TOPIC: datacenter/room1/readings
       MQTT_ALERT_TOPIC: datacenter/events/alert/raised
-      TOKEN_SECRET: compose-secret
+      MQTT_USERNAME: backend
+      MQTT_PASSWORD: ${MQTT_BACKEND_PASSWORD}
+      TOKEN_SECRET: ${TOKEN_SECRET}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       HOST: "0.0.0.0"
       PORT: "8000"
     volumes:
@@ -66,6 +84,8 @@ services:
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
       MQTT_ALERT_TOPIC: datacenter/events/alert/raised
+      MQTT_USERNAME: notification
+      MQTT_PASSWORD: ${MQTT_NOTIFICATION_PASSWORD}
       SQLITE_PATH: /data/notifications.db
       HOST: "0.0.0.0"
       PORT: "8003"
@@ -84,8 +104,11 @@ services:
     environment:
       CORE_URL: http://backend:8000
       NOTIFICATION_URL: http://notification:8003
-      TOKEN_SECRET: compose-secret
-      RATE_LIMIT: "100"
+      TOKEN_SECRET: ${TOKEN_SECRET}
+      RATE_LIMIT: ${RATE_LIMIT:-100}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
+      GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-5000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       HOST: "0.0.0.0"
       PORT: "8000"
     depends_on:
@@ -99,6 +122,8 @@ services:
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
       MQTT_TOPIC: datacenter/room1/readings
+      MQTT_USERNAME: edge
+      MQTT_PASSWORD: ${MQTT_EDGE_PASSWORD}
       INTERVAL_SECONDS: "10"
       EDGE_DB: /data/edge_buffer.db
     volumes:

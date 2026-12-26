@@ -45,6 +45,7 @@ import {
   InMemoryUserRepository,
 } from "../data_access/memory";
 import { Thresholds, User } from "../domain/models";
+import { Bulkhead } from "../resilience/bulkhead";
 import { CircuitBreaker } from "../resilience/circuitBreaker";
 import { createApp } from "../presentation/http";
 import { MqttAlertPublisher } from "../presentation/mqttAlertPublisher";
@@ -78,10 +79,10 @@ export interface Container {
   ): RecordRecommendationDecisionCommand;
 }
 
-function seedUsers(users: UserRepository): void {
-  if (!users.find("admin")) users.save({ username: "admin", passwordHash: hashPassword("admin123"), role: "admin" });
+function seedUsers(users: UserRepository, adminPassword: string, operatorPassword: string): void {
+  if (!users.find("admin")) users.save({ username: "admin", passwordHash: hashPassword(adminPassword), role: "admin" });
   if (!users.find("operator")) {
-    users.save({ username: "operator", passwordHash: hashPassword("operator123"), role: "operator" });
+    users.save({ username: "operator", passwordHash: hashPassword(operatorPassword), role: "operator" });
   }
 }
 
@@ -125,13 +126,14 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   }
 
   readings = new CachingReadingRepository(readings, 3000);
-  seedUsers(users);
+  seedUsers(users, config.adminPassword, config.operatorPassword);
 
   const monitoring = new MonitoringService(readings);
   const breaker = new CircuitBreaker({
     failureThreshold: config.breakerThreshold,
     cooldownMs: config.breakerCooldownMs,
   });
+  const bulkhead = new Bulkhead(config.predictionBulkhead);
   let mlWorker: PythonMlWorker | null = null;
   if (!config.predictionUrl) {
     mlWorker = new PythonMlWorker();
@@ -143,6 +145,8 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
       predictionUrl: config.predictionUrl || undefined,
       timeoutMs: config.predictionTimeoutMs,
       breaker,
+      bulkhead,
+      retryAttempts: config.predictionRetries,
     }),
     predictions,
   );
@@ -157,7 +161,13 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   publisher.subscribe(notifier);
   let alertEvents: MqttAlertPublisher | null = null;
   if (config.mqttEventsEnabled) {
-    alertEvents = new MqttAlertPublisher(config.mqttHost, config.mqttPort, config.mqttAlertTopic);
+    alertEvents = new MqttAlertPublisher(
+      config.mqttHost,
+      config.mqttPort,
+      config.mqttAlertTopic,
+      config.mqttUsername,
+      config.mqttPassword,
+    );
     alertEvents.start();
     publisher.subscribe(alertEvents);
   }
@@ -173,7 +183,7 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   const commands = new CommandInvoker();
 
   const app = express();
-  app.use(cors());
+  app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json());
 
   const container: Container = {
@@ -206,7 +216,14 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   createApp(app, container);
 
   if (config.mqttEnabled) {
-    container.mqtt = new MqttSubscriber(ingest, config.mqttHost, config.mqttPort, config.mqttTopic);
+    container.mqtt = new MqttSubscriber(
+      ingest,
+      config.mqttHost,
+      config.mqttPort,
+      config.mqttTopic,
+      config.mqttUsername,
+      config.mqttPassword,
+    );
     container.mqtt.start();
   }
 

@@ -8,8 +8,8 @@ interface LoginPageProps {
 }
 
 export default function LoginPage({ notice, onLogin }: LoginPageProps) {
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin123");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -68,7 +68,6 @@ export default function LoginPage({ notice, onLogin }: LoginPageProps) {
         >
           {busy ? "Signing in…" : "Sign in"}
         </button>
-        <p className="m-0 text-center text-[13px] text-dc-muted">Demo: admin / admin123</p>
       </form>
     </div>
   );
