@@ -48,6 +48,8 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
     notificationUrl,
     tokenSecret: "test-secret",
     rateLimit: 100,
+    loginRateLimit: 10,
+    timeoutMs: 1000,
   }).listen(0, "127.0.0.1");
   await new Promise((resolve) => gateway.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
@@ -69,6 +71,80 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
       headers: { authorization: `Bearer ${token("test-secret")}` },
     });
     assert.deepEqual(await notes.json(), { notifications: [] });
+  } finally {
+    gateway.close();
+    core.close();
+    notification.close();
+  }
+});
+
+test("login has its own rate limit and users are limited separately", async () => {
+  const core = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ path: req.url }));
+  });
+  const notification = createServer((_req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ notifications: [] }));
+  });
+  const coreUrl = await listen(core);
+  const notificationUrl = await listen(notification);
+  const gateway = createGateway({
+    coreUrl,
+    notificationUrl,
+    tokenSecret: "test-secret",
+    rateLimit: 2,
+    loginRateLimit: 1,
+    timeoutMs: 1000,
+  }).listen(0, "127.0.0.1");
+  await new Promise((resolve) => gateway.once("listening", resolve));
+  const baseUrl = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+  try {
+    const loginBody = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "admin123" }),
+    };
+    assert.equal((await fetch(`${baseUrl}/auth/login`, loginBody)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/auth/login`, loginBody)).status, 429);
+
+    const admin = { authorization: `Bearer ${token("test-secret")}` };
+    assert.equal((await fetch(`${baseUrl}/readings`, { headers: admin })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/readings`, { headers: admin })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/readings`, { headers: admin })).status, 429);
+  } finally {
+    gateway.close();
+    core.close();
+    notification.close();
+  }
+});
+
+test("gateway times out a slow upstream", async () => {
+  const core = createServer((_req, res) => {
+    setTimeout(() => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true }));
+    }, 200);
+  });
+  const notification = createServer((_req, res) => {
+    res.end("{}");
+  });
+  const coreUrl = await listen(core);
+  const notificationUrl = await listen(notification);
+  const gateway = createGateway({
+    coreUrl,
+    notificationUrl,
+    tokenSecret: "test-secret",
+    rateLimit: 100,
+    timeoutMs: 40,
+  }).listen(0, "127.0.0.1");
+  await new Promise((resolve) => gateway.once("listening", resolve));
+  const baseUrl = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+  try {
+    const slow = await fetch(`${baseUrl}/readings`, {
+      headers: { authorization: `Bearer ${token("test-secret")}` },
+    });
+    assert.equal(slow.status, 504);
   } finally {
     gateway.close();
     core.close();

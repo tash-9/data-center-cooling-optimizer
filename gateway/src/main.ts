@@ -7,6 +7,9 @@ const app = createGateway({
   notificationUrl: process.env.NOTIFICATION_URL ?? "http://127.0.0.1:8003",
   tokenSecret: process.env.TOKEN_SECRET ?? "dev-secret",
   rateLimit: Number(process.env.RATE_LIMIT ?? "100"),
+  loginRateLimit: Number(process.env.LOGIN_RATE_LIMIT ?? "10"),
+  timeoutMs: Number(process.env.GATEWAY_TIMEOUT_MS ?? "5000"),
+  corsOrigin: process.env.CORS_ORIGIN ?? "http://localhost:5173",
 });
 
 app.listen(port, host, () => {
