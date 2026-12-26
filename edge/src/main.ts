@@ -29,25 +29,35 @@ async function main(): Promise<void> {
   console.log(
     `edge node ${nodeId} started; interval=${interval / 1000}s crit=${limits.critC} clear=${limits.clearC}`,
   );
-  while (true) {
-    const reading = simulator.nextReading();
-    const sent = await service.handleReading(reading);
-    if (service.lastRejectReason) {
-      await sleep(interval);
-      continue;
-    }
-    const replayed = sent ? await service.replayPending() : 0;
-    if (sent) {
-      console.log(`published ${reading.reading_id} temp=${reading.temperature_c} replayed=${replayed} state=${service.state.name}`);
-    } else {
-      console.log(`buffered ${reading.reading_id} pending=${buffer.pendingCount()} state=${service.state.name}`);
-    }
-    await sleep(interval);
-  }
-}
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  let pumping = false;
+  const pump = async (): Promise<void> => {
+    if (pumping) return;
+    pumping = true;
+    try {
+      const pendingBefore = buffer.pendingCount();
+      const replayed = await service.replayPending();
+      if (replayed > 0 && buffer.pendingCount() === 0) {
+        console.log(`published pending=${pendingBefore} replayed=${replayed} state=${service.state.name}`);
+      } else if (buffer.pendingCount() > 0) {
+        console.log(`buffered pending=${buffer.pendingCount()} state=${service.state.name}`);
+      }
+    } finally {
+      pumping = false;
+    }
+  };
+
+  const sample = (): void => {
+    const reading = simulator.nextReading();
+    if (!service.acceptReading(reading)) {
+      return;
+    }
+    console.log(`sampled ${reading.reading_id} temp=${reading.temperature_c} state=${service.state.name}`);
+    void pump();
+  };
+
+  sample();
+  setInterval(sample, interval);
 }
 
 void main();

@@ -26,7 +26,7 @@ export class SqliteBuffer implements ReadingBuffer {
 
   pending(limit = 100): SensorPayload[] {
     const rows = this.conn
-      .prepare("SELECT payload FROM buffered_readings WHERE sent = 0 ORDER BY reading_id LIMIT ?")
+      .prepare("SELECT payload FROM buffered_readings WHERE sent = 0 ORDER BY rowid ASC LIMIT ?")
       .all(limit) as Array<{ payload: string }>;
     return rows.map((row) => JSON.parse(row.payload) as SensorPayload);
   }
