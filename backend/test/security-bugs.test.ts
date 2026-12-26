@@ -150,17 +150,145 @@ test("BUG-40 unknown usernames take a similar time to a wrong password", async (
 });
 
 test("BUG-41 the backend login limit refuses extra tries", async () => {
-  const { server, baseUrl } = await startTestServer({ LOGIN_RATE_LIMIT: "3" });
+  const { server, baseUrl } = await startTestServer();
   try {
-    const attempt = () =>
+    const attempt = (forwarded?: string) =>
+      fetch(`${baseUrl}/auth/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(forwarded ? { "x-forwarded-for": forwarded } : {}),
+        },
+        body: JSON.stringify({ username: "admin", password: "wrong" }),
+      });
+    for (let index = 0; index < 5; index += 1) {
+      assert.equal((await attempt("203.0.113.1")).status, 401);
+    }
+    const limited = await attempt("198.51.100.7");
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("retry-after"), "1");
+  } finally {
+    server.close();
+  }
+});
+
+test("BUG-41 a direct backend request cannot fake the client IP", async () => {
+  const { server, baseUrl } = await startTestServer({ SERVICE_KEY: "test-service-key" });
+  try {
+    const attempt = (forwarded: string, key?: string) =>
+      fetch(`${baseUrl}/auth/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": forwarded,
+          ...(key ? { "x-service-key": key } : {}),
+        },
+        body: JSON.stringify({ username: "admin", password: "wrong" }),
+      });
+    for (let index = 0; index < 5; index += 1) {
+      assert.equal((await attempt("203.0.113.9")).status, 401);
+    }
+    assert.equal((await attempt("198.51.100.9")).status, 429);
+    assert.equal((await attempt("198.51.100.9", "wrong-service-key")).status, 429);
+  } finally {
+    server.close();
+  }
+});
+
+test("BUG-41 failures from one client do not block another client with the same username", async () => {
+  const { server, baseUrl } = await startTestServer({ SERVICE_KEY: "test-service-key" });
+  try {
+    const attempt = (forwarded: string) =>
+      fetch(`${baseUrl}/auth/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": forwarded,
+          "x-service-key": "test-service-key",
+        },
+        body: JSON.stringify({ username: "admin", password: "wrong" }),
+      });
+    for (let index = 0; index < 5; index += 1) {
+      assert.equal((await attempt("203.0.113.1")).status, 401);
+    }
+    assert.equal((await attempt("203.0.113.1")).status, 429);
+    assert.equal((await attempt("198.51.100.7")).status, 401);
+  } finally {
+    server.close();
+  }
+});
+
+test("BUG-41 simultaneous login failures cannot exceed the limit", async () => {
+  const { server, baseUrl } = await startTestServer();
+  try {
+    const responses = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        fetch(`${baseUrl}/auth/login`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ username: "admin", password: "wrong" }),
+        }),
+      ),
+    );
+    assert.equal(responses.filter((response) => response.status === 401).length, 5);
+    assert.equal(responses.filter((response) => response.status === 429).length, 7);
+  } finally {
+    server.close();
+  }
+});
+
+test("BUG-41 thirty failures from one address block that address for a minute", async () => {
+  const { server, baseUrl } = await startTestServer();
+  try {
+    for (let index = 0; index < 30; index += 1) {
+      const response = await fetch(`${baseUrl}/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: `user${index}`, password: "wrong" }),
+      });
+      assert.equal(response.status, 401);
+    }
+    const limited = await fetch(`${baseUrl}/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "admin", password: "wrong" }),
+    });
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+  } finally {
+    server.close();
+  }
+});
+
+test("BUG-41 a successful login resets the delay and the next failure doubles it", async () => {
+  const { server, baseUrl } = await startTestServer();
+  try {
+    const attempt = (password: string) =>
       fetch(`${baseUrl}/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: "admin", password: "wrong" }),
+        body: JSON.stringify({ username: "admin", password }),
       });
-    assert.equal((await attempt()).status, 401);
-    assert.equal((await attempt()).status, 401);
-    assert.equal((await attempt()).status, 429);
+    for (let index = 0; index < 5; index += 1) {
+      assert.equal((await attempt("wrong")).status, 401);
+    }
+    const firstLimit = await attempt("wrong");
+    assert.equal(firstLimit.status, 429);
+    assert.equal(firstLimit.headers.get("retry-after"), "1");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.equal((await attempt("admin123")).status, 200);
+    assert.equal((await attempt("wrong")).status, 401);
+    for (let index = 0; index < 4; index += 1) {
+      assert.equal((await attempt("wrong")).status, 401);
+    }
+    const doubled = await attempt("wrong");
+    assert.equal(doubled.status, 429);
+    assert.equal(doubled.headers.get("retry-after"), "1");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.equal((await attempt("wrong")).status, 401);
+    const secondLimit = await attempt("wrong");
+    assert.equal(secondLimit.status, 429);
+    assert.equal(secondLimit.headers.get("retry-after"), "2");
   } finally {
     server.close();
   }

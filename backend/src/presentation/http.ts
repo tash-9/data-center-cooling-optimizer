@@ -13,7 +13,7 @@ import {
 } from "../domain/models";
 import { VERSION } from "../version";
 import { AuthedRequest, requireAdmin, requireUser } from "./auth";
-import { WindowLimiter } from "./loginLimit";
+import { LoginGuard, loginClientIp } from "./loginLimit";
 
 const DUMMY_PASSWORD_HASH = hashPassword("timing-safe-dummy");
 
@@ -71,8 +71,7 @@ function queryNodeId(value: unknown): string {
 }
 
 export function createApp(app: Express, container: Container): void {
-  const loginIpLimiter = new WindowLimiter(container.config.loginRateLimit, 60_000);
-  const loginUserLimiter = new WindowLimiter(container.config.loginRateLimit, 60_000);
+  const loginGuard = new LoginGuard();
 
   app.use((req, _res, next) => {
     (req as AuthedRequest).container = container;
@@ -81,23 +80,32 @@ export function createApp(app: Express, container: Container): void {
 
   app.post("/auth/login", (req, res) => {
     const username = String(req.body.username ?? "").trim();
-    const ipKey = `login-ip:${req.ip ?? "unknown"}`;
-    const userKey = `login-user:${username.toLowerCase() || "unknown"}`;
-    if (!loginIpLimiter.allow(ipKey) || !loginUserLimiter.allow(userKey)) {
+    const ip = loginClientIp(req, container.config.serviceKey);
+    const userKey = username.toLowerCase() || "unknown";
+    const retryAfter = loginGuard.retryAfter(ip, userKey);
+    if (retryAfter) {
+      res.setHeader("Retry-After", String(retryAfter));
       res.status(429).json({ detail: "login rate limit exceeded" });
       return;
     }
-    const user = container.users.find(username);
-    const passwordOk = verifyPassword(String(req.body.password ?? ""), user?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!user || !passwordOk) {
-      res.status(401).json({ detail: "invalid credentials" });
-      return;
+    loginGuard.begin(ip);
+    try {
+      const user = container.users.find(username);
+      const passwordOk = verifyPassword(String(req.body.password ?? ""), user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+      if (!user || !passwordOk) {
+        loginGuard.fail(ip, userKey);
+        res.status(401).json({ detail: "invalid credentials" });
+        return;
+      }
+      loginGuard.succeed(ip, userKey);
+      res.json({
+        token: createToken(user.username, user.role, container.config.tokenSecret),
+        role: user.role,
+        username: user.username,
+      });
+    } finally {
+      loginGuard.end(ip);
     }
-    res.json({
-      token: createToken(user.username, user.role, container.config.tokenSecret),
-      role: user.role,
-      username: user.username,
-    });
   });
 
   app.get("/health", (_req, res) => {

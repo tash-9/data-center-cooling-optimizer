@@ -115,6 +115,7 @@ services:
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
       GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-5000}
       SERVICE_KEY: ${SERVICE_KEY:?missing}
+      TRUSTED_PROXY_HOSTS: dashboard
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5174}
       HOST: "0.0.0.0"
       PORT: "8000"

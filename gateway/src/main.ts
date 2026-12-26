@@ -25,6 +25,10 @@ const app = createGateway({
   timeoutMs: Number(process.env.GATEWAY_TIMEOUT_MS ?? "5000"),
   corsOrigin: process.env.CORS_ORIGIN ?? "http://localhost:5173",
   serviceKey: requiredSecret("SERVICE_KEY", 8),
+  trustedProxyHosts: (process.env.TRUSTED_PROXY_HOSTS ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter(Boolean),
 });
 
 app.listen(port, host, () => {

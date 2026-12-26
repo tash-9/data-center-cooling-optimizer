@@ -88,6 +88,11 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
 test("login has its own rate limit and users are limited separately", async () => {
   const core = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
+    if (req.url === "/auth/login") {
+      res.statusCode = 401;
+      res.end(JSON.stringify({ detail: "invalid credentials" }));
+      return;
+    }
     res.end(JSON.stringify({ path: req.url }));
   });
   const notification = createServer((_req, res) => {
@@ -102,7 +107,6 @@ test("login has its own rate limit and users are limited separately", async () =
     tokenSecret: "test-secret",
     rateLimit: 2,
     readRateLimit: 2,
-    loginRateLimit: 1,
     timeoutMs: 1000,
   }).listen(0, "127.0.0.1");
   await new Promise((resolve) => gateway.once("listening", resolve));
@@ -111,10 +115,14 @@ test("login has its own rate limit and users are limited separately", async () =
     const loginBody = {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "admin", password: "admin123" }),
+      body: JSON.stringify({ username: "admin", password: "wrong" }),
     };
-    assert.equal((await fetch(`${baseUrl}/auth/login`, loginBody)).status, 200);
-    assert.equal((await fetch(`${baseUrl}/auth/login`, loginBody)).status, 429);
+    for (let index = 0; index < 5; index += 1) {
+      assert.equal((await fetch(`${baseUrl}/auth/login`, loginBody)).status, 401);
+    }
+    const limited = await fetch(`${baseUrl}/auth/login`, loginBody);
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("retry-after"), "1");
 
     const admin = { authorization: `Bearer ${token("test-secret")}` };
     assert.equal((await fetch(`${baseUrl}/readings`, { headers: admin })).status, 200);
