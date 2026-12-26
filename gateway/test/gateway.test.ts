@@ -72,8 +72,12 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
       headers: { authorization: `Bearer ${token("test-secret")}` },
     });
     assert.deepEqual(await notes.json(), { notifications: [], key: "test-service-key" });
-    const metrics = await fetch(`${baseUrl}/metrics`);
+    assert.equal((await fetch(`${baseUrl}/metrics`)).status, 401);
+    const metrics = await fetch(`${baseUrl}/metrics`, {
+      headers: { authorization: `Bearer ${token("test-secret")}` },
+    });
     assert.equal(metrics.status, 200);
+    assert.equal(metrics.headers.get("x-powered-by"), null);
   } finally {
     gateway.close();
     core.close();
@@ -97,6 +101,7 @@ test("login has its own rate limit and users are limited separately", async () =
     notificationUrl,
     tokenSecret: "test-secret",
     rateLimit: 2,
+    readRateLimit: 2,
     loginRateLimit: 1,
     timeoutMs: 1000,
   }).listen(0, "127.0.0.1");

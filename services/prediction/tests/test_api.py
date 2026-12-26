@@ -25,6 +25,19 @@ def test_predict_returns_a_forecast() -> None:
     assert body["duration_ms"] >= 0
 
 
+def test_predict_rejects_bad_input() -> None:
+    empty = client.post("/predict", json={"model": "linear", "temperatures": []}, headers=AUTH)
+    nan = client.post(
+        "/predict",
+        content='{"model":"linear","temperatures":[NaN]}',
+        headers={**AUTH, "content-type": "application/json"},
+    )
+    too_hot = client.post("/predict", json={"model": "linear", "temperatures": [999]}, headers=AUTH)
+    assert empty.status_code == 422
+    assert nan.status_code == 422
+    assert too_hot.status_code == 422
+
+
 def test_predict_rejects_a_long_temperature_list() -> None:
     response = client.post("/predict", json={"model": "linear", "temperatures": [24.0] * 121}, headers=AUTH)
     assert response.status_code == 422

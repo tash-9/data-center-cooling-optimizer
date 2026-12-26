@@ -49,3 +49,20 @@ export function sampleReading(readingId: string, temperature: number) {
     recorded_at: new Date().toISOString(),
   };
 }
+
+export function readingAt(
+  readingId: string,
+  temperature: number,
+  humidity: number,
+  recordedAt: Date,
+  nodeId = "edge-1",
+) {
+  return {
+    reading_id: readingId,
+    node_id: nodeId,
+    temperature_c: temperature,
+    humidity_pct: humidity,
+    workload_pct: 50,
+    recorded_at: recordedAt.toISOString(),
+  };
+}

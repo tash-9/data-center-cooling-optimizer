@@ -35,6 +35,16 @@ def test_linear_forecast_stays_near_latest_reading_after_a_spike() -> None:
     assert 29.4 <= forecast <= 37.4
 
 
+def test_steady_room_forecast_stays_near_its_own_temperature() -> None:
+    forecast = LinearRegressionPredictor().predict_next_15_min([25.4, 25.4, 25.4, 25.4, 25.4, 25.4])
+    assert abs(forecast - 25.4) < 0.4
+
+
+def test_forecast_can_stay_below_zero() -> None:
+    forecast = LinearRegressionPredictor().predict_next_15_min([-10.0] * 8)
+    assert abs(forecast - (-10.0)) < 0.4
+
+
 def test_forecast_comparison_uses_one_held_out_series() -> None:
     result = compare_forecasts()
     methods = result["methods"]
