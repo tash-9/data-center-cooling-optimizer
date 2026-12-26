@@ -379,3 +379,26 @@ The review looks at availability, performance, security, and modifiability.
 Trade-off: availability of the cooling path stays ahead of a perfect forecast. The last-reading fallback keeps alerts moving when Prediction is down.
 
 Open limits: the three-normal-reading resolve count resets on backend restart. MQTT passwords are sent without TLS.
+
+## Cumulative ADR index
+
+- **ADR-001** Layered architecture; dependencies downward only.
+- **ADR-002** Modular monolith with a staged migration path to services.
+- **ADR-003** Prefer DI-scoped single instances over the Singleton pattern.
+- **ADR-004** Wrappers (Adapter/Proxy/Decorator) preserve the wrapped interface.
+- **ADR-005** Replace conditionals with delegated behaviour — Strategy + State, Observer decoupling.
+- **ADR-006** Distributed patterns inside a modular monolith; defer service extraction.
+- **ADR-007** Scale out on stateless instances; apply resilience tactics per dependency.
+- **ADR-008** Cache-aside with short TTL; opt-in edge security; in-process metrics/traces.
+- **ADR-009** Saga not used; consistency from idempotent ingest and unique reading IDs.
+- **ADR-010** Scale prediction out to three stateless copies.
+- **ADR-011** Isolate and retry the prediction dependency; fall back to the last reading.
+- **ADR-012** Broker passwords, topic ACLs, and secrets from the environment.
+- **ADR-013** Re-raise an alert when it becomes critical.
+- **ADR-014** Keep the layered core after Prediction and Notification are extracted.
+- **ADR-015** Apply the CAP choice to remote forecasts; label a failed forecast `fallback`.
+- **ADR-016** Add HttpPredictor as a Factory Method product.
+- **ADR-017** Serve the sklearn models from the Prediction service.
+- **ADR-018** Require a service key on Prediction and Notification.
+- **ADR-019** JSON logs with a trace id and a simple metrics page.
+- **ADR-020** Set the prediction timeout from measured latency.
