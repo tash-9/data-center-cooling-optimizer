@@ -16,7 +16,7 @@ data-center-monitoring/
   ml/                      scikit-learn predictors, Factory Method creators, and the Python worker
   dashboard/               React dashboard
   infra/                   Mosquitto config
-  docs/                    Week 6 decision records
+  docs/                    Week 6 and Week 8 decision records, plus the Week 8 ATAM page
 ```
 
 The core backend is a modular monolith. Dependencies point downward only: presentation → application → data access. Concrete classes are wired once in `backend/src/composition/container.ts`.
@@ -26,7 +26,7 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 | Concern | How it is applied |
 |---|---|
 | Availability | The edge stores every reading locally before publish, then replays the buffer after reconnect. A failed forecast falls back to the last reading |
-| Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The buffer is marked sent only after the broker acknowledges publish. Notification ignores a repeated `alert_id` |
+| Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The buffer is marked sent only after the broker acknowledges publish. Notification ignores a repeated `alert_id` and severity pair |
 | Security | The gateway and the core both require a token except login and health. Passwords are stored hashed. Only an admin can change thresholds |
 | Scalability | Login state is in the token. Storage is behind repository interfaces. Prediction runs as its own process |
 | Dependency inversion | `EdgeService` depends on `ReadingBuffer`, not on SQLite |
@@ -36,7 +36,9 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 | Factory Method | `PredictionService.createPredictor()` creates the active model. `PREDICTION_MODEL` selects it |
 | Builder | `ReportBuilder` assembles a report step by step and refuses an incomplete report |
 | Circuit breaker | Three failures open the prediction breaker. After 10 seconds one trial call is allowed |
-| Event-driven alerts | A saved alert is published to `datacenter/events/alert/raised`. Notification reacts without editing `AlertService` |
+| Bulkhead and retry | Concurrent prediction calls are capped. A failed call is retried before fallback |
+| Event-driven alerts | A saved alert is published to `datacenter/events/alert/raised`. Notification reacts without editing `AlertService`. A warning that becomes critical is raised and published again |
+| Security | Gateway login is rate-limited separately from signed-in users. Mosquitto needs a password and topic ACL |
 
 ## Run locally
 
@@ -67,10 +69,12 @@ npm run dev
 
 Open http://localhost:5173
 
-Demo users:
+Copy `.env.example` to `.env` before Docker Compose. Demo users come from that file:
 
-- `admin` / `admin123`
-- `operator` / `operator123`
+- `admin` / value of `ADMIN_PASSWORD`
+- `operator` / value of `OPERATOR_PASSWORD`
+
+The login form starts empty.
 
 The dashboard can send a normal reading or a temperature spike. The edge node can also publish if Mosquitto is running:
 
@@ -116,7 +120,8 @@ $env:PYTHONPATH = (Get-Location).Path
 ## Docker Compose
 
 ```powershell
+copy .env.example .env
 docker compose up --build
 ```
 
-Compose publishes the dashboard on port 5173 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network.
+Compose publishes the dashboard on port 5173 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network. Prediction starts as three copies. Mosquitto rejects anonymous clients.
