@@ -48,6 +48,7 @@ function isComparison(value: unknown): value is ForecastComparison {
 
 export class ForecastComparer {
   private cached: ForecastComparison | null = null;
+  private pending: Promise<ForecastComparison | null> | null = null;
 
   constructor(
     private readonly predictionUrl = "",
@@ -56,6 +57,16 @@ export class ForecastComparer {
 
   async load(): Promise<ForecastComparison | null> {
     if (this.cached) return this.cached;
+    if (this.pending) return this.pending;
+    this.pending = this.compute();
+    try {
+      return await this.pending;
+    } finally {
+      this.pending = null;
+    }
+  }
+
+  private async compute(): Promise<ForecastComparison | null> {
     try {
       this.cached = this.predictionUrl ? await this.fromService() : await this.fromPython();
       return this.cached;

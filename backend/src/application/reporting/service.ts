@@ -21,7 +21,7 @@ export class ReportingService {
     this.text = new TextReportGenerator(monitoring, prediction, recommendation, alerts, comparer);
   }
 
-  async buildReport(hours = 1, fmt = "json"): Promise<Report> {
-    return (fmt === "text" ? this.text : this.json).generate(hours);
+  async buildReport(hours = 1, fmt = "json", nodeId = ""): Promise<Report> {
+    return (fmt === "text" ? this.text : this.json).generate(hours, nodeId);
   }
 }

@@ -9,6 +9,11 @@ export class ReportBuilder {
   private fmt = "json";
   private body: Record<string, unknown> = {};
 
+  setTitle(title: string): this {
+    this.title = title;
+    return this;
+  }
+
   setPeriod(start: Date, end: Date): this {
     this.periodStart = start;
     this.periodEnd = end;

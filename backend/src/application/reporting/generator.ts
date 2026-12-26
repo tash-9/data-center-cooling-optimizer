@@ -10,20 +10,14 @@ import { ReportGroup, ReportLeaf, temperatureTree } from "./composite";
 interface ReportData {
   start: Date;
   end: Date;
+  nodeId: string;
+  stats: { count: number; min: number; max: number; avg: number } | null;
   readings: ReturnType<MonitoringService["recent"]>;
   alerts: ReturnType<AlertService["recent"]>;
   tree: ReportGroup;
   prediction: ReturnType<PredictionModule["latest"]>;
   recommendation: ReturnType<RecommendationService["latest"]>;
   comparison: ForecastComparison | null;
-}
-
-function temperatureStats(values: number[]): { min: number; max: number; avg: number } | null {
-  if (!values.length) return null;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const avg = values.reduce((sum, value) => sum + value, 0) / values.length;
-  return { min, max, avg };
 }
 
 function formatWhen(value: Date): string {
@@ -56,25 +50,29 @@ export abstract class ReportGenerator {
     protected readonly comparer: ForecastComparer,
   ) {}
 
-  async generate(hours = 1): Promise<Report> {
-    const data = await this.load(hours);
+  async generate(hours = 1, nodeId = ""): Promise<Report> {
+    const data = await this.load(hours, nodeId);
     const summary = this.summarize(data);
     return this.render(data, summary);
   }
 
-  protected async load(hours: number): Promise<ReportData> {
+  protected async load(hours: number, nodeId = ""): Promise<ReportData> {
     const end = new Date();
     const start = new Date(end.getTime() - hours * 3600_000);
-    const readings = this.monitoring.recentSince(hours, undefined, 3000);
+    const selected = nodeId.trim();
+    const stats = this.monitoring.statsSince(hours, selected || undefined);
+    const readings = this.monitoring.recentSince(hours, selected || undefined, 3000);
     const alerts = this.alerts
-      .recent(200)
+      .recent(200, selected || undefined)
       .filter((alert) => alert.updatedAt >= start && alert.updatedAt <= end);
-    const tree = new ReportGroup("room")
-      .add(temperatureTree(readings.map((item) => item.temperatureC)))
+    const tree = new ReportGroup(selected || "all-rooms")
+      .add(temperatureTree(stats ? [stats.min, stats.max, stats.avg] : readings.map((item) => item.temperatureC)))
       .add(new ReportGroup("alerts").add(new ReportLeaf("count", String(alerts.length))));
     return {
       start,
       end,
+      nodeId: selected,
+      stats,
       readings,
       alerts,
       tree,
@@ -85,21 +83,22 @@ export abstract class ReportGenerator {
   }
 
   protected summarize(data: ReportData): string {
-    const stats = temperatureStats(data.readings.map((item) => item.temperatureC));
+    const stats = data.stats;
     if (!stats) {
       return `No readings in this period. ${data.alerts.length} recent alerts.`;
     }
-    const readingLabel = data.readings.length === 1 ? "reading" : "readings";
+    const readingLabel = stats.count === 1 ? "reading" : "readings";
     const alertLabel = data.alerts.length === 1 ? "alert" : "alerts";
-    return `${data.readings.length} ${readingLabel}. Temperature ranged from ${stats.min.toFixed(1)} °C to ${stats.max.toFixed(1)} °C, average ${stats.avg.toFixed(1)} °C. ${data.alerts.length} recent ${alertLabel}.`;
+    return `${stats.count} ${readingLabel}. Temperature ranged from ${stats.min.toFixed(1)} °C to ${stats.max.toFixed(1)} °C, average ${stats.avg.toFixed(1)} °C. ${data.alerts.length} recent ${alertLabel}.`;
   }
 
   protected abstract render(data: ReportData, summary: string): Report;
 
   protected body(data: ReportData): Record<string, unknown> {
-    const stats = temperatureStats(data.readings.map((item) => item.temperatureC));
+    const stats = data.stats;
     return {
-      reading_count: data.readings.length,
+      reading_count: stats?.count ?? 0,
+      node_id: data.nodeId || null,
       tree: data.tree.summarize(),
       tree_items: data.tree.itemCount(),
       temperature: stats
@@ -129,10 +128,10 @@ export abstract class ReportGenerator {
   }
 
   protected readableText(data: ReportData, summary: string): string {
-    const stats = temperatureStats(data.readings.map((item) => item.temperatureC));
+    const stats = data.stats;
     const lines = [
       "Data Center Cooling Report",
-      "Room 1",
+      data.nodeId ? `Node ${data.nodeId}` : "All rooms",
       `Generated: ${formatWhen(data.end)}`,
       `Period: ${formatWhen(data.start)} to ${formatWhen(data.end)}`,
       "",
@@ -202,6 +201,7 @@ export abstract class ReportGenerator {
 export class JsonReportGenerator extends ReportGenerator {
   protected render(data: ReportData, summary: string): Report {
     return new ReportBuilder()
+      .setTitle(data.nodeId ? `Cooling report for ${data.nodeId}` : "Cooling report for all rooms")
       .setPeriod(data.start, data.end)
       .addChart("temperature")
       .addChart("humidity")
@@ -217,6 +217,7 @@ export class TextReportGenerator extends ReportGenerator {
     const body = this.body(data);
     body.text = this.readableText(data, summary);
     return new ReportBuilder()
+      .setTitle(data.nodeId ? `Cooling report for ${data.nodeId}` : "Cooling report for all rooms")
       .setPeriod(data.start, data.end)
       .addChart("temperature")
       .addChart("humidity")

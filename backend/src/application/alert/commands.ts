@@ -13,12 +13,14 @@ export class UpdateThresholdCommand implements Command {
   constructor(
     private readonly thresholds: ThresholdRepository,
     private readonly next: Thresholds,
+    private readonly username = "",
   ) {}
 
   execute(): void {
     validateThresholds(this.next);
     this.previous = this.thresholds.get();
     this.thresholds.save(this.next);
+    this.thresholds.pushUndo(this.previous, this.username);
   }
 
   undo(): void {
@@ -51,6 +53,8 @@ export class CommandInvoker {
   private readonly history: Command[] = [];
   readonly audit: string[] = [];
 
+  constructor(private readonly thresholds?: ThresholdRepository) {}
+
   run(command: Command, label = "threshold-update"): void {
     command.execute();
     if (command instanceof UpdateThresholdCommand) this.history.push(command);
@@ -58,6 +62,14 @@ export class CommandInvoker {
   }
 
   undoLast(): void {
+    if (this.thresholds) {
+      const previous = this.thresholds.popUndo();
+      if (!previous) throw new Error("nothing to undo");
+      this.thresholds.save(previous);
+      this.history.pop();
+      this.audit.push("threshold-undo");
+      return;
+    }
     const command = this.history.pop();
     if (!command) throw new Error("nothing to undo");
     command.undo();

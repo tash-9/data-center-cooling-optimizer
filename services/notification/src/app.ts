@@ -63,8 +63,8 @@ export function createNotificationApp(
     try {
       const raw = req.query.limit;
       const limit = raw === undefined ? 50 : Number(raw);
-      if (!Number.isFinite(limit) || limit <= 0) {
-        res.status(422).json({ detail: "limit must be a positive number" });
+      if (!Number.isInteger(limit) || limit <= 0) {
+        res.status(400).json({ detail: "limit must be a whole number" });
         return;
       }
       if (limit > MAX_LIMIT) {

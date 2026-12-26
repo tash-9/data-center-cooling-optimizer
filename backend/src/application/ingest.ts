@@ -1,3 +1,4 @@
+import { metrics } from "../core/observe";
 import { Alert, Anomaly, Prediction, Recommendation, SensorReading } from "../domain/models";
 import { AlertService } from "./alert/service";
 import { AnomalyDetectionService, primaryAnomaly } from "./anomaly_detection/service";
@@ -38,6 +39,7 @@ export class ReadingPipelineFacade {
         alert: null,
       };
     }
+    metrics.readings_total += 1;
     if (latestByTime && reading.recordedAt.getTime() < latestByTime.recordedAt.getTime()) {
       return {
         stored: true,
@@ -51,6 +53,9 @@ export class ReadingPipelineFacade {
     }
     const history = this.monitoring.temperatures(reading.nodeId);
     const prediction = await this.prediction.forecast(reading, history);
+    metrics.predictions_total += 1;
+    metrics.prediction_duration_ms_sum += prediction.durationMs;
+    if (prediction.modelName === "fallback") metrics.fallback_total += 1;
     const anomalies = this.anomaly.inspect(reading, prediction);
     const anomaly = primaryAnomaly(anomalies);
     const recommendation = this.recommendation.suggest(reading, prediction, anomaly);
