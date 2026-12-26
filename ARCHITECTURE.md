@@ -11,6 +11,7 @@ Temperature models are Python classes that use scikit-learn. In Docker, the core
 - The gateway listens on `HOST`, default `0.0.0.0`, and is the only published API port in Docker Compose.
 - The core API still checks the token. The gateway check is the first line of defence.
 - The edge keeps one MQTT client and reconnects that same client. A reading is marked sent only after the broker acknowledges publish.
+- The edge rejects an impossible reading before it is buffered, then runs the local alarm, then publishes. The local alarm only writes a log. It controls no cooling equipment. Its limits (`EDGE_CRIT_C`, `EDGE_CLEAR_C`) are separate from the dashboard thresholds.
 - The backend subscriber resubscribes on every `connect`, including after a broker restart. A bad MQTT payload is logged and dropped.
 - Forecast history uses the latest readings for that `node_id` only, so a second node does not mix into another node's prediction.
 - Compose waits for the Mosquitto healthcheck and the prediction healthcheck before starting the backend.
@@ -45,7 +46,7 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 
 | Attribute | Mechanism now |
 |---|---|
-| Availability | Edge saves every reading in the local buffer before publish. Prediction failure falls back to the last reading |
+| Availability | Edge saves every valid reading in the local buffer before publish. Prediction failure falls back to the last reading |
 | Reliability | Unique reading IDs; cloud ignores duplicates; buffer marked sent only after the broker acknowledges publish; notification de-duplicates by `alertId` and severity; MQTT readings are ingested one at a time |
 | Maintainability | Prediction model chosen in one config line: `PREDICTION_MODEL` |
 | Performance | Forecast uses the scikit-learn model loaded at start-up; HTTP prediction times out after 500 ms |
@@ -202,10 +203,31 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 - Each service writes JSON logs with a `traceId` and exposes `/metrics`.
 - Unknown prediction models return 422. Query values have upper limits.
 
+## Device → Edge → Cloud
+
+```mermaid
+flowchart LR
+  Device[Room sensors / simulator] --> Edge[Edge node]
+  Edge -->|validate, local alarm, SQLite buffer| Broker[Mosquitto MQTT]
+  Broker -->|QoS 1 readings| Cloud[Cloud backend]
+  Cloud --> Predict[Prediction service]
+  Cloud --> Dash[Dashboard / gateway]
+  Cloud -->|alert events| Notify[Notification service]
+```
+
+## Why QoS 1
+
+The edge publishes readings with QoS 1 and marks a buffer row sent only after the broker ack. The backend already ignores a repeated `reading_id`, so at-least-once delivery is enough. QoS 0 could lose a reading. QoS 2 would add handshake cost without changing that duplicate rule.
+
+## Why not blockchain
+
+One operator team runs this broker and cloud store. A blockchain would add consensus delay and extra services without improving the cooling path. Broker passwords, topic ACLs, unique reading IDs, and the existing audit observer already cover the integrity needs of this simulation.
+
 ## Known limits
 
 - The alert normal-reading count lives in memory and resets when the backend restarts.
 - MQTT uses passwords and topic rules. The broker connection has no TLS.
+- The local edge alarm only writes a log and controls no cooling equipment. Its limits are separate from the dashboard thresholds.
 
 ## ADR-010 — Scale prediction out to three copies
 

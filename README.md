@@ -1,6 +1,6 @@
 # Data Center Cooling and Energy Optimization
 
-Simulated edge–cloud system. An edge node collects temperature, humidity, and workload, stores each reading in a local SQLite buffer, and publishes it by MQTT. The cloud backend predicts room temperature, detects abnormal readings, suggests a cooling action, raises alerts, and shows the result on a web dashboard. It is a simulation and does not control real equipment.
+Simulated edge–cloud system. An edge node collects temperature, humidity, and workload, rejects impossible readings, stores each valid reading in a local SQLite buffer, and publishes it by MQTT. The cloud backend predicts room temperature, detects abnormal readings, suggests a cooling action, raises alerts, and shows the result on a web dashboard. It is a simulation and does not control real equipment. The local edge alarm only writes a log. Its limits are separate from the dashboard thresholds.
 
 The backend, edge node, dashboard, gateway, and notification service are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system.
 
@@ -16,7 +16,7 @@ data-center-monitoring/
   ml/                      scikit-learn predictors, Factory Method creators, and the Python worker
   dashboard/               React dashboard
   infra/                   Mosquitto config
-  docs/                    reserved folder
+  docs/                    final report
 ```
 
 The core backend is a modular monolith. Dependencies point downward only: presentation → application → data access. Concrete classes are wired once in `backend/src/composition/container.ts`.
@@ -25,7 +25,7 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 
 | Concern | How it is applied |
 |---|---|
-| Availability | The edge stores every reading locally before publish, then replays the buffer after reconnect. A failed forecast falls back to the last reading |
+| Availability | The edge stores every valid reading locally before publish, then replays the buffer after reconnect. A failed forecast falls back to the last reading |
 | Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The buffer is marked sent only after the broker acknowledges publish. Notification ignores a repeated `alert_id` and severity pair |
 | Security | The gateway and the core both require a token except login and health. Passwords are stored hashed. Only an admin can change thresholds |
 | Scalability | Login state is in the token. Storage is behind repository interfaces. Prediction runs as its own process |
@@ -117,6 +117,8 @@ $env:PYTHONPATH = (Get-Location).Path
 .\.venv\Scripts\python.exe -m pytest ml\tests services\prediction\tests
 ```
 
+The edge tests cover invalid readings, alarm start, alarm clear, and the rule that an invalid reading cannot start or clear the alarm.
+
 ## Docker Compose
 
 ```powershell
@@ -124,4 +126,4 @@ copy .env.example .env
 docker compose up --build
 ```
 
-Compose publishes the dashboard on port 5173 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network. Prediction starts as three copies. Mosquitto rejects anonymous clients. Prediction and Notification need `SERVICE_KEY` from `.env`.
+Compose publishes the dashboard on port 5174 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network. Prediction starts as three copies. Mosquitto rejects anonymous clients. Prediction and Notification need `SERVICE_KEY` from `.env`. The edge alarm limits come from `EDGE_CRIT_C` and `EDGE_CLEAR_C`. The cooling report compares repeat-last-reading, Linear, and Random Forest on the same held-out test data. See `docs/final-report.md`.
