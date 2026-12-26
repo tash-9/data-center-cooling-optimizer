@@ -2,7 +2,7 @@
 
 Simulated edge–cloud system. An edge node collects temperature, humidity, and workload, rejects impossible readings, stores each valid reading in a local SQLite buffer, and publishes it by MQTT. The cloud backend predicts room temperature, detects abnormal readings, suggests a cooling action, raises alerts, and shows the result on a web dashboard. It is a simulation and does not control real equipment. The local edge alarm only writes a log. Its limits are separate from the dashboard thresholds.
 
-The backend, edge node, dashboard, gateway, and notification service are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system.
+The backend, edge node, dashboard, gateway, and notification service are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system. The backend refuses to start unless `TOKEN_SECRET` (16+ characters), `ADMIN_PASSWORD`, and `OPERATOR_PASSWORD` are set. Empty values are rejected.
 
 ## Layout
 
@@ -56,6 +56,9 @@ Then start the API:
 cd data-center-monitoring\backend
 npm install
 $env:STORAGE = "sqlite"
+$env:TOKEN_SECRET = "change-me-in-real-use"
+$env:ADMIN_PASSWORD = "admin123"
+$env:OPERATOR_PASSWORD = "operator123"
 npm start
 ```
 

@@ -8,7 +8,13 @@ export async function startTestServer(env: NodeJS.ProcessEnv = {}): Promise<{
   baseUrl: string;
   token: string;
 }> {
-  const container = await buildContainer({ STORAGE: "memory", TOKEN_SECRET: "test-secret", ...env });
+  const container = await buildContainer({
+    STORAGE: "memory",
+    TOKEN_SECRET: "test-secret-key-1",
+    ADMIN_PASSWORD: "admin123",
+    OPERATOR_PASSWORD: "operator123",
+    ...env,
+  });
   const server = container.app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const port = (server.address() as AddressInfo).port;
