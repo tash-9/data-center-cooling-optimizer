@@ -95,6 +95,10 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
     if (!nodeId && readings?.selected_node_id) setNodeId(readings.selected_node_id);
   }, [nodeId, readings?.selected_node_id]);
 
+  const thresholdKey = thresholds
+    ? `${thresholds.temp_warn_c}:${thresholds.temp_crit_c}:${thresholds.humidity_warn_pct}`
+    : "";
+
   useEffect(() => {
     if (!thresholds) return;
     setThresholdDraft({
@@ -102,7 +106,7 @@ export default function DashboardPage({ session, onLogout }: DashboardPageProps)
       temp_crit_c: String(thresholds.temp_crit_c),
       humidity_warn_pct: String(thresholds.humidity_warn_pct),
     });
-  }, [thresholds]);
+  }, [thresholdKey]);
 
   const roomStatus = buildRoomStatus(latest, forecast, readings?.latest_recommendation, thresholds);
   const tempHint = temperatureCardHint(latest?.temperature_c, warnLimit);
