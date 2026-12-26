@@ -29,6 +29,7 @@ export interface AppConfig {
   tempCritC: number;
   host: string;
   port: number;
+  loginRateLimit: number;
 }
 
 function flag(value: string | undefined, fallback: string): boolean {
@@ -46,29 +47,57 @@ export function requiredSecret(env: NodeJS.ProcessEnv, name: string, minLength: 
   return value;
 }
 
+function requiredNumber(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: string,
+  options: { min?: number; max?: number; integer?: boolean } = {},
+): number {
+  const raw = env[name] ?? fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) {
+    throw new Error(`${name} must be a number`);
+  }
+  if (options.integer && !Number.isInteger(value)) {
+    throw new Error(`${name} must be a whole number`);
+  }
+  if (options.min !== undefined && value < options.min) {
+    throw new Error(`${name} must be at least ${options.min}`);
+  }
+  if (options.max !== undefined && value > options.max) {
+    throw new Error(`${name} must be at most ${options.max}`);
+  }
+  return value;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const predictionUrl = (env.PREDICTION_URL ?? "").trim();
   const serviceKey = (env.SERVICE_KEY ?? "").trim();
   if (predictionUrl && !serviceKey) {
     throw new Error("SERVICE_KEY is required");
   }
+  const tempWarnC = requiredNumber(env, "TEMP_WARN_C", "27", { min: 10, max: 60 });
+  const tempCritC = requiredNumber(env, "TEMP_CRIT_C", "32", { min: 10, max: 60 });
+  if (tempWarnC >= tempCritC) {
+    throw new Error("TEMP_WARN_C must be below TEMP_CRIT_C");
+  }
   return {
     storage: (env.STORAGE ?? "sqlite").toLowerCase(),
     sqlitePath: env.SQLITE_PATH ?? path.join(process.cwd(), "data", "cooling.db"),
     predictionModel: (env.PREDICTION_MODEL ?? "linear").toLowerCase(),
     predictionUrl,
-    predictionTimeoutMs: Number(env.PREDICTION_TIMEOUT_MS ?? "500"),
-    predictionBudgetMs: Number(env.PREDICTION_BUDGET_MS ?? "1500"),
-    breakerThreshold: Number(env.BREAKER_THRESHOLD ?? "3"),
-    breakerCooldownMs: Number(env.BREAKER_COOLDOWN_MS ?? "10000"),
-    predictionBulkhead: Number(env.PREDICTION_BULKHEAD ?? "8"),
-    predictionRetries: Number(env.PREDICTION_RETRIES ?? "2"),
+    predictionTimeoutMs: requiredNumber(env, "PREDICTION_TIMEOUT_MS", "500", { min: 1, integer: true }),
+    predictionBudgetMs: requiredNumber(env, "PREDICTION_BUDGET_MS", "1500", { min: 1, integer: true }),
+    breakerThreshold: requiredNumber(env, "BREAKER_THRESHOLD", "3", { min: 1, integer: true }),
+    breakerCooldownMs: requiredNumber(env, "BREAKER_COOLDOWN_MS", "10000", { min: 1, integer: true }),
+    predictionBulkhead: requiredNumber(env, "PREDICTION_BULKHEAD", "8", { min: 1, integer: true }),
+    predictionRetries: requiredNumber(env, "PREDICTION_RETRIES", "2", { min: 0, integer: true }),
     serviceKey,
     anomalyStrategy: (env.ANOMALY_STRATEGY ?? "threshold").toLowerCase(),
     mqttEnabled: flag(env.MQTT_ENABLED, "false"),
     mqttEventsEnabled: flag(env.MQTT_EVENTS_ENABLED, env.MQTT_ENABLED ?? "false"),
     mqttHost: env.MQTT_HOST ?? "localhost",
-    mqttPort: Number(env.MQTT_PORT ?? "1883"),
+    mqttPort: requiredNumber(env, "MQTT_PORT", "1883", { min: 1, max: 65535, integer: true }),
     mqttTopic: env.MQTT_TOPIC ?? "datacenter/room1/readings",
     mqttAlertTopic: env.MQTT_ALERT_TOPIC ?? "datacenter/events/alert/raised",
     mqttUsername: env.MQTT_USERNAME ?? "",
@@ -77,9 +106,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     adminPassword: requiredSecret(env, "ADMIN_PASSWORD", 8),
     operatorPassword: requiredSecret(env, "OPERATOR_PASSWORD", 8),
     corsOrigin: env.CORS_ORIGIN ?? "http://localhost:5173",
-    tempWarnC: Number(env.TEMP_WARN_C ?? "27"),
-    tempCritC: Number(env.TEMP_CRIT_C ?? "32"),
+    tempWarnC,
+    tempCritC,
     host: env.HOST ?? "0.0.0.0",
-    port: Number(env.PORT ?? "8000"),
+    port: requiredNumber(env, "PORT", "8000", { min: 1, max: 65535, integer: true }),
+    loginRateLimit: requiredNumber(env, "LOGIN_RATE_LIMIT", "10", { min: 1, integer: true }),
   };
 }

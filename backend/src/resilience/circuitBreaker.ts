@@ -18,6 +18,7 @@ export class CircuitBreaker {
   private state: BreakerState = "CLOSED";
   private failures = 0;
   private openedAt = 0;
+  private trialRunning = false;
 
   constructor(
     private readonly opts: CircuitBreakerOptions,
@@ -36,6 +37,10 @@ export class CircuitBreaker {
         throw new CircuitOpenError();
       }
     }
+    if (this.state === "HALF_OPEN") {
+      if (this.trialRunning) throw new CircuitOpenError();
+      this.trialRunning = true;
+    }
     try {
       const result = await action();
       this.onSuccess();
@@ -43,6 +48,8 @@ export class CircuitBreaker {
     } catch (error) {
       this.onFailure();
       throw error;
+    } finally {
+      this.trialRunning = false;
     }
   }
 

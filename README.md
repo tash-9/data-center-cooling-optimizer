@@ -2,12 +2,12 @@
 
 Simulated edge–cloud system. An edge node collects temperature, humidity, and workload, rejects impossible readings, stores each valid reading in a local SQLite buffer, and publishes it by MQTT. The cloud backend predicts room temperature, detects abnormal readings, suggests a cooling action, raises alerts, and shows the result on a web dashboard. It is a simulation and does not control real equipment. The local edge alarm only writes a log. Its limits are separate from the dashboard thresholds.
 
-The backend, edge node, dashboard, gateway, and notification service are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system. The backend refuses to start unless `TOKEN_SECRET` (16+ characters), `ADMIN_PASSWORD`, and `OPERATOR_PASSWORD` are set. Empty values are rejected.
+The backend, edge node, dashboard, gateway, and notification service are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system. The backend refuses to start unless `TOKEN_SECRET` (16+ characters), `ADMIN_PASSWORD`, and `OPERATOR_PASSWORD` are set. Empty values are rejected. `npm start` also reads `backend/.env` when that file exists. Login is rate-limited on the backend as well as the gateway.
 
 ## Layout
 
 ```
-data-center-monitoring/
+data-center-cooling-optimizer/
   gateway/                 JWT check, rate limit, and proxy
   backend/                 Express core API and TypeScript prediction client
   services/prediction/     FastAPI wrapper around the sklearn models
@@ -45,7 +45,7 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 Install the Python ML libraries once:
 
 ```powershell
-cd data-center-monitoring
+cd data-center-cooling-optimizer
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r ml\requirements.txt
 ```
@@ -53,19 +53,22 @@ python -m venv .venv
 Then start the API:
 
 ```powershell
-cd data-center-monitoring\backend
+cd data-center-cooling-optimizer\backend
 npm install
+copy .env.example .env
 $env:STORAGE = "sqlite"
 $env:TOKEN_SECRET = "change-me-in-real-use"
 $env:ADMIN_PASSWORD = "admin123"
 $env:OPERATOR_PASSWORD = "operator123"
+$env:MQTT_USERNAME = "backend"
+$env:MQTT_PASSWORD = "backend-secret"
 npm start
 ```
 
 In a second terminal:
 
 ```powershell
-cd data-center-monitoring\dashboard
+cd data-center-cooling-optimizer\dashboard
 npm install
 npm run dev
 ```
@@ -82,18 +85,20 @@ The login form starts empty.
 The dashboard can send a normal reading or a temperature spike. The edge node can also publish if Mosquitto is running:
 
 ```powershell
-cd data-center-monitoring\edge
+cd data-center-cooling-optimizer\edge
 npm install
 $env:MQTT_HOST = "localhost"
+$env:MQTT_USERNAME = "edge"
+$env:MQTT_PASSWORD = "edge-secret"
 npm start
 ```
 
-Set `MQTT_ENABLED=true` on the backend so it consumes that topic. Set `MQTT_EVENTS_ENABLED=true` so raised alerts are published for the notification service.
+Set `MQTT_ENABLED=true`, `MQTT_USERNAME=backend`, and `MQTT_PASSWORD=backend-secret` on the backend so it consumes that topic. Set `MQTT_EVENTS_ENABLED=true` so raised alerts are published for the notification service. The notification service uses `MQTT_USERNAME=notification` and `MQTT_PASSWORD=notification-secret`.
 
 To run the extracted prediction service locally:
 
 ```powershell
-cd data-center-monitoring
+cd data-center-cooling-optimizer
 $env:PYTHONPATH = (Get-Location).Path
 .\.venv\Scripts\python.exe -m uvicorn services.prediction.app:app --host 127.0.0.1 --port 8001
 ```
@@ -119,8 +124,6 @@ cd ..\..
 $env:PYTHONPATH = (Get-Location).Path
 .\.venv\Scripts\python.exe -m pytest ml\tests services\prediction\tests
 ```
-
-The edge tests cover invalid readings, alarm start, alarm clear, and the rule that an invalid reading cannot start or clear the alarm.
 
 ## Docker Compose
 

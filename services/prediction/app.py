@@ -8,7 +8,10 @@ import time
 import uuid
 from pathlib import Path
 
+from typing import Annotated
+
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -37,8 +40,11 @@ METRICS = {
 }
 
 
+Temperature = Annotated[float, Field(ge=-20, le=80, allow_inf_nan=False)]
+
+
 class PredictRequest(BaseModel):
-    temperatures: list[float] = Field(default_factory=list, max_length=MAX_TEMPERATURES)
+    temperatures: list[Temperature] = Field(min_length=1, max_length=MAX_TEMPERATURES)
     model: str | None = None
 
 
@@ -139,6 +145,23 @@ def predict(body: PredictRequest, request: Request) -> dict[str, float | str]:
         "instance": INSTANCE,
         "duration_ms": duration_ms,
     }
+
+
+def json_safe(value: object) -> object:
+    if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return [json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
+    return JSONResponse(status_code=422, content={"detail": json_safe(error.errors())})
 
 
 @app.exception_handler(HTTPException)
