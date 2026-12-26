@@ -17,3 +17,8 @@ def test_predict_returns_a_forecast() -> None:
     body = response.json()
     assert body["model"] == "linear"
     assert 29.4 <= body["value"] <= 37.4
+
+
+def test_predict_rejects_a_long_temperature_list() -> None:
+    response = client.post("/predict", json={"model": "linear", "temperatures": [24.0] * 121})
+    assert response.status_code == 422

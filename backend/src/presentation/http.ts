@@ -98,7 +98,8 @@ export function createApp(app: Express, container: Container): void {
     try {
       const requestedLimit = Number(req.query.limit ?? 50);
       const hours = req.query.hours === undefined ? null : parseHours(req.query.hours);
-      const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : hours ? 3000 : 50;
+      const rawLimit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : hours ? 3000 : 50;
+      const limit = Math.min(rawLimit, 500);
       const nodeIds = container.monitoring.listNodeIds();
       const requestedNode = typeof req.query.node_id === "string" ? req.query.node_id.trim() : "";
       const selectedNode = requestedNode || container.monitoring.latestNodeId() || nodeIds[0] || "";

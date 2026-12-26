@@ -21,14 +21,21 @@ SERVICES = {
 DEFAULT_MODEL = os.getenv("PREDICTION_MODEL", "linear").lower()
 
 
+MAX_TEMPERATURES = 120
+
+
 class PredictRequest(BaseModel):
-    temperatures: list[float] = Field(default_factory=list)
+    temperatures: list[float] = Field(default_factory=list, max_length=MAX_TEMPERATURES)
     model: str | None = None
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "model": DEFAULT_MODEL}
+    return {
+        "status": "ok",
+        "model": DEFAULT_MODEL,
+        "instance": os.getenv("INSTANCE_ID", "prediction-1"),
+    }
 
 
 @app.post("/predict")
