@@ -1,3 +1,4 @@
+import { currentTraceId } from "../../core/trace";
 import { ForecastOutcome, TemperaturePredictor } from "./temperaturePredictor";
 
 const MAX_TEMPERATURES = 120;
@@ -8,7 +9,8 @@ export class HttpPredictor implements TemperaturePredictor {
   constructor(
     readonly name: string,
     private readonly baseUrl: string,
-    private readonly timeoutMs = 1000,
+    private readonly timeoutMs = 500,
+    private readonly serviceKey = "",
   ) {}
 
   async predictNext15Min(temperatures: number[]): Promise<number> {
@@ -20,9 +22,14 @@ export class HttpPredictor implements TemperaturePredictor {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        "x-trace-id": currentTraceId(),
+      };
+      if (this.serviceKey) headers["x-service-key"] = this.serviceKey;
       const response = await fetch(`${this.nextBaseUrl()}/predict`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers,
         body: JSON.stringify({ model: this.name, temperatures: temperatures.slice(-MAX_TEMPERATURES) }),
         signal: controller.signal,
       });

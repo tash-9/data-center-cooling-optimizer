@@ -10,8 +10,9 @@ const app = createGateway({
   loginRateLimit: Number(process.env.LOGIN_RATE_LIMIT ?? "10"),
   timeoutMs: Number(process.env.GATEWAY_TIMEOUT_MS ?? "5000"),
   corsOrigin: process.env.CORS_ORIGIN ?? "http://localhost:5173",
+  serviceKey: process.env.SERVICE_KEY ?? "",
 });
 
 app.listen(port, host, () => {
-  console.log(`cooling gateway listening on http://${host}:${port}`);
+  console.log(JSON.stringify({ level: "info", service: "gateway", msg: `listening on ${host}:${port}` }));
 });

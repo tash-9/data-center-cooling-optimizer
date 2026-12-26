@@ -11,9 +11,11 @@ export interface PredictorRuntime {
   worker?: PythonMlWorker | null;
   predictionUrl?: string;
   timeoutMs?: number;
+  budgetMs?: number;
   breaker: CircuitBreaker;
   bulkhead?: Bulkhead;
   retryAttempts?: number;
+  serviceKey?: string;
 }
 
 export abstract class PredictionService {
@@ -24,10 +26,12 @@ export abstract class PredictionService {
       new ResilientPredictor(
         this.createPredictor(),
         runtime.breaker,
-        runtime.timeoutMs ?? 1000,
+        runtime.timeoutMs ?? 500,
         runtime.bulkhead ?? new Bulkhead(8),
         runtime.retryAttempts ?? 2,
+        runtime.budgetMs ?? 1500,
       ),
+      runtime.timeoutMs ?? 500,
     );
   }
 
@@ -51,7 +55,12 @@ export abstract class PredictionService {
 
   protected innerPredictor(modelName: string): TemperaturePredictor {
     if (this.runtime.predictionUrl) {
-      return new HttpPredictor(modelName, this.runtime.predictionUrl, this.runtime.timeoutMs ?? 1000);
+      return new HttpPredictor(
+        modelName,
+        this.runtime.predictionUrl,
+        this.runtime.timeoutMs ?? 500,
+        this.runtime.serviceKey ?? "",
+      );
     }
     if (!this.runtime.worker) {
       throw new Error("prediction worker is not running");

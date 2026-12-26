@@ -37,9 +37,9 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
     }
     res.end(JSON.stringify({ path: req.url, auth: req.headers.authorization ?? null }));
   });
-  const notification = createServer((_req, res) => {
+  const notification = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ notifications: [] }));
+    res.end(JSON.stringify({ notifications: [], key: req.headers["x-service-key"] ?? null }));
   });
   const coreUrl = await listen(core);
   const notificationUrl = await listen(notification);
@@ -50,6 +50,7 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
     rateLimit: 100,
     loginRateLimit: 10,
     timeoutMs: 1000,
+    serviceKey: "test-service-key",
   }).listen(0, "127.0.0.1");
   await new Promise((resolve) => gateway.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
@@ -70,7 +71,9 @@ test("gateway leaves login public, rejects missing tokens, and proxies readings"
     const notes = await fetch(`${baseUrl}/notifications`, {
       headers: { authorization: `Bearer ${token("test-secret")}` },
     });
-    assert.deepEqual(await notes.json(), { notifications: [] });
+    assert.deepEqual(await notes.json(), { notifications: [], key: "test-service-key" });
+    const metrics = await fetch(`${baseUrl}/metrics`);
+    assert.equal(metrics.status, 200);
   } finally {
     gateway.close();
     core.close();

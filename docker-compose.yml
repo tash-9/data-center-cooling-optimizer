@@ -28,6 +28,7 @@ services:
       dockerfile: services/prediction/Dockerfile
     environment:
       PREDICTION_MODEL: linear
+      SERVICE_KEY: ${SERVICE_KEY}
     expose:
       - "8001"
     deploy:
@@ -52,6 +53,9 @@ services:
       PREDICTION_URL: http://prediction:8001
       PREDICTION_BULKHEAD: ${PREDICTION_BULKHEAD:-8}
       PREDICTION_RETRIES: ${PREDICTION_RETRIES:-2}
+      PREDICTION_TIMEOUT_MS: ${PREDICTION_TIMEOUT_MS:-500}
+      PREDICTION_BUDGET_MS: ${PREDICTION_BUDGET_MS:-1500}
+      SERVICE_KEY: ${SERVICE_KEY}
       MQTT_ENABLED: "true"
       MQTT_EVENTS_ENABLED: "true"
       MQTT_HOST: mosquitto
@@ -63,7 +67,7 @@ services:
       TOKEN_SECRET: ${TOKEN_SECRET}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5174}
       HOST: "0.0.0.0"
       PORT: "8000"
     volumes:
@@ -86,6 +90,7 @@ services:
       MQTT_ALERT_TOPIC: datacenter/events/alert/raised
       MQTT_USERNAME: notification
       MQTT_PASSWORD: ${MQTT_NOTIFICATION_PASSWORD}
+      SERVICE_KEY: ${SERVICE_KEY}
       SQLITE_PATH: /data/notifications.db
       HOST: "0.0.0.0"
       PORT: "8003"
@@ -108,7 +113,8 @@ services:
       RATE_LIMIT: ${RATE_LIMIT:-100}
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
       GATEWAY_TIMEOUT_MS: ${GATEWAY_TIMEOUT_MS:-5000}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      SERVICE_KEY: ${SERVICE_KEY}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5174}
       HOST: "0.0.0.0"
       PORT: "8000"
     depends_on:
@@ -137,7 +143,7 @@ services:
   dashboard:
     build: ./dashboard
     ports:
-      - "5173:80"
+      - "5174:80"
     depends_on:
       - gateway
 

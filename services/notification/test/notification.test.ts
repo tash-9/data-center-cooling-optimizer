@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { AddressInfo } from "node:net";
+import { createNotificationApp } from "../src/app";
 import { handleAlertEvent } from "../src/handler";
 import { NotificationStore } from "../src/store";
 
@@ -30,4 +32,26 @@ test("notification store keeps one row per alert id and severity", () => {
   assert.equal(handleAlertEvent(store, critical), true);
   assert.equal(store.latest().length, 2);
   assert.equal(store.latest()[0].severity, "critical");
+});
+
+test("notifications reject a missing or invalid service key and cap limit", async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "notify-")), "notifications.db");
+  const store = new NotificationStore(file);
+  const app = createNotificationApp(store, () => "test-service-key");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    assert.equal((await fetch(`${baseUrl}/notifications`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/notifications`, { headers: { "x-service-key": "wrong" } })).status, 401);
+    const ok = await fetch(`${baseUrl}/notifications`, { headers: { "x-service-key": "test-service-key" } });
+    assert.equal(ok.status, 200);
+    const over = await fetch(`${baseUrl}/notifications?limit=201`, { headers: { "x-service-key": "test-service-key" } });
+    assert.equal(over.status, 422);
+    const metrics = await fetch(`${baseUrl}/metrics`);
+    assert.equal(metrics.status, 200);
+    assert.equal(typeof ((await metrics.json()) as { requests_total: number }).requests_total, "number");
+  } finally {
+    server.close();
+  }
 });

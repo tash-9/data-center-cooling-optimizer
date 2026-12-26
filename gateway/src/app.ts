@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import cors from "cors";
 import express, { NextFunction, Request, Response } from "express";
 import { RateLimiter } from "./rateLimit";
@@ -11,6 +12,13 @@ export interface GatewayConfig {
   loginRateLimit?: number;
   timeoutMs?: number;
   corsOrigin?: string;
+  serviceKey?: string;
+}
+
+interface GatewayMetrics {
+  requests_total: number;
+  errors_total: number;
+  timeouts_total: number;
 }
 
 interface AuthedRequest extends Request {
@@ -18,13 +26,22 @@ interface AuthedRequest extends Request {
 }
 
 function isPublic(req: Request): boolean {
-  return (req.method === "POST" && req.path === "/auth/login") || (req.method === "GET" && req.path === "/health");
+  return (
+    (req.method === "POST" && req.path === "/auth/login") ||
+    (req.method === "GET" && (req.path === "/health" || req.path === "/metrics"))
+  );
 }
 
-async function proxy(targetBase: string, req: Request, res: Response, timeoutMs: number): Promise<void> {
+async function proxy(
+  targetBase: string,
+  req: Request,
+  res: Response,
+  timeoutMs: number,
+  extraHeaders: Record<string, string> = {},
+): Promise<void> {
   const url = `${targetBase.replace(/\/$/, "")}${req.originalUrl}`;
-  const headers: Record<string, string> = {};
-  const allowed = new Set(["authorization", "accept", "content-type"]);
+  const headers: Record<string, string> = { ...extraHeaders };
+  const allowed = new Set(["authorization", "accept", "content-type", "x-trace-id"]);
   for (const [key, value] of Object.entries(req.headers)) {
     if (!value || !allowed.has(key.toLowerCase())) continue;
     headers[key] = Array.isArray(value) ? value.join(",") : value;
@@ -54,8 +71,35 @@ export function createGateway(config: GatewayConfig) {
   const userLimiter = new RateLimiter(config.rateLimit, 60_000);
   const loginLimiter = new RateLimiter(config.loginRateLimit ?? 10, 60_000);
   const timeoutMs = config.timeoutMs ?? 5000;
+  const metrics: GatewayMetrics = { requests_total: 0, errors_total: 0, timeouts_total: 0 };
   app.use(cors({ origin: config.corsOrigin ?? "http://localhost:5173" }));
   app.use(express.json());
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const incoming = req.header("x-trace-id");
+    const traceId = incoming && incoming.trim() ? incoming.trim() : randomUUID();
+    req.headers["x-trace-id"] = traceId;
+    const started = Date.now();
+    metrics.requests_total += 1;
+    res.setHeader("x-trace-id", traceId);
+    res.on("finish", () => {
+      if (res.statusCode >= 400) metrics.errors_total += 1;
+      console.log(
+        JSON.stringify({
+          level: "info",
+          service: "gateway",
+          traceId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs: Date.now() - started,
+        }),
+      );
+    });
+    next();
+  });
+  app.get("/metrics", (_req, res) => {
+    res.json(metrics);
+  });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.method === "POST" && req.path === "/auth/login") {
@@ -87,7 +131,7 @@ export function createGateway(config: GatewayConfig) {
   });
 
   app.use((req: AuthedRequest, res: Response, next: NextFunction) => {
-    if (req.method === "GET" && req.path === "/health") {
+    if (req.method === "GET" && (req.path === "/health" || req.path === "/metrics")) {
       next();
       return;
     }
@@ -105,10 +149,14 @@ export function createGateway(config: GatewayConfig) {
 
   app.use(async (req: Request, res: Response) => {
     try {
-      const target = req.path.startsWith("/notifications") ? config.notificationUrl : config.coreUrl;
-      await proxy(target, req, res, timeoutMs);
+      const notifications = req.path.startsWith("/notifications");
+      const target = notifications ? config.notificationUrl : config.coreUrl;
+      const extraHeaders: Record<string, string> = {};
+      if (notifications && config.serviceKey) extraHeaders["x-service-key"] = config.serviceKey;
+      await proxy(target, req, res, timeoutMs, extraHeaders);
     } catch (error) {
       const timedOut = error instanceof Error && error.name === "AbortError";
+      if (timedOut) metrics.timeouts_total += 1;
       res.status(timedOut ? 504 : 502).json({
         detail: timedOut ? "upstream timed out" : error instanceof Error ? error.message : "upstream unavailable",
       });

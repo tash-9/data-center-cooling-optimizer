@@ -6,10 +6,12 @@ export interface AppConfig {
   predictionModel: string;
   predictionUrl: string;
   predictionTimeoutMs: number;
+  predictionBudgetMs: number;
   breakerThreshold: number;
   breakerCooldownMs: number;
   predictionBulkhead: number;
   predictionRetries: number;
+  serviceKey: string;
   anomalyStrategy: string;
   mqttEnabled: boolean;
   mqttEventsEnabled: boolean;
@@ -39,11 +41,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sqlitePath: env.SQLITE_PATH ?? path.join(process.cwd(), "data", "cooling.db"),
     predictionModel: (env.PREDICTION_MODEL ?? "linear").toLowerCase(),
     predictionUrl: (env.PREDICTION_URL ?? "").trim(),
-    predictionTimeoutMs: Number(env.PREDICTION_TIMEOUT_MS ?? "1000"),
+    predictionTimeoutMs: Number(env.PREDICTION_TIMEOUT_MS ?? "500"),
+    predictionBudgetMs: Number(env.PREDICTION_BUDGET_MS ?? "1500"),
     breakerThreshold: Number(env.BREAKER_THRESHOLD ?? "3"),
     breakerCooldownMs: Number(env.BREAKER_COOLDOWN_MS ?? "10000"),
     predictionBulkhead: Number(env.PREDICTION_BULKHEAD ?? "8"),
     predictionRetries: Number(env.PREDICTION_RETRIES ?? "2"),
+    serviceKey: env.SERVICE_KEY ?? "",
     anomalyStrategy: (env.ANOMALY_STRATEGY ?? "threshold").toLowerCase(),
     mqttEnabled: flag(env.MQTT_ENABLED, "false"),
     mqttEventsEnabled: flag(env.MQTT_EVENTS_ENABLED, env.MQTT_ENABLED ?? "false"),

@@ -1,6 +1,6 @@
-import express from "express";
 import mqtt from "mqtt";
 import path from "node:path";
+import { createNotificationApp } from "./app";
 import { handleAlertEvent } from "./handler";
 import { NotificationStore } from "./store";
 
@@ -21,40 +21,32 @@ const client = mqtt.connect(`mqtt://${process.env.MQTT_HOST ?? "localhost"}:${pr
 
 client.on("connect", () => {
   client.subscribe(topic, { qos: 1 }, (error) => {
-    if (error) console.error(`notification subscribe failed: ${error.message}`);
+    if (error) {
+      console.log(JSON.stringify({ level: "error", service: "notification", msg: `subscribe failed: ${error.message}` }));
+    }
   });
 });
 client.on("error", (error) => {
-  console.error(`notification mqtt error: ${error.message}`);
+  console.log(JSON.stringify({ level: "error", service: "notification", msg: `mqtt error: ${error.message}` }));
 });
 client.on("message", (_topic, payload) => {
   try {
     const stored = handleAlertEvent(store, payload.toString());
-    if (!stored) console.log("duplicate alert ignored");
+    if (!stored) {
+      console.log(JSON.stringify({ level: "info", service: "notification", msg: "duplicate alert ignored" }));
+    }
   } catch (error) {
-    console.error(`notification dropped event: ${error instanceof Error ? error.message : "invalid payload"}`);
+    console.log(
+      JSON.stringify({
+        level: "error",
+        service: "notification",
+        msg: `dropped event: ${error instanceof Error ? error.message : "invalid payload"}`,
+      }),
+    );
   }
 });
 
-const app = express();
-app.get("/health", (_req, res) => {
-  res.json({ status: "ok" });
-});
-app.get("/notifications", (req, res) => {
-  const limit = Number(req.query.limit ?? 50);
-  res.json({
-    notifications: store.latest(Number.isFinite(limit) && limit > 0 ? limit : 50).map((item) => ({
-      alert_id: item.alertId,
-      reading_id: item.readingId,
-      severity: item.severity,
-      message: item.message,
-      status: item.status,
-      created_at: item.createdAt,
-      received_at: item.receivedAt,
-    })),
-  });
-});
-
+const app = createNotificationApp(store);
 app.listen(port, host, () => {
-  console.log(`notification service listening on http://${host}:${port}`);
+  console.log(JSON.stringify({ level: "info", service: "notification", msg: `listening on ${host}:${port}` }));
 });
