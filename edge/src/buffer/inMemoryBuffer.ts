@@ -13,7 +13,8 @@ export class InMemoryBuffer implements ReadingBuffer {
   }
 
   markSent(readingId: string): void {
-    this.sent.add(readingId);
+    this.rows.delete(readingId);
+    this.sent.delete(readingId);
   }
 
   pendingCount(): number {

@@ -25,13 +25,18 @@ export class LoggingPublisher implements Publisher {
 
   async connect(host: string, port: number, clientId?: string): Promise<boolean> {
     const ok = this.inner.connect ? await this.inner.connect(host, port, clientId) : true;
-    this.events.push(`connect:${host}:${port}:${ok}`);
+    this.remember(`connect:${host}:${port}:${ok}`);
     return ok;
   }
 
   async publish(topic: string, payload: Record<string, unknown>): Promise<boolean> {
     const ok = await this.inner.publish(topic, payload);
-    this.events.push(`publish:${topic}:${ok}`);
+    this.remember(`publish:${topic}:${ok}`);
     return ok;
+  }
+
+  private remember(event: string): void {
+    this.events.push(event);
+    if (this.events.length > 100) this.events.splice(0, this.events.length - 100);
   }
 }

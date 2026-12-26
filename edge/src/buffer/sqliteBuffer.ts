@@ -32,7 +32,7 @@ export class SqliteBuffer implements ReadingBuffer {
   }
 
   markSent(readingId: string): void {
-    this.conn.prepare("UPDATE buffered_readings SET sent = 1 WHERE reading_id = ?").run(readingId);
+    this.conn.prepare("DELETE FROM buffered_readings WHERE reading_id = ?").run(readingId);
   }
 
   pendingCount(): number {

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { SqliteBuffer } from "./buffer/sqliteBuffer";
+import { parseIntervalSeconds } from "./interval";
 import { EdgeService } from "./edgeService";
 import { loadAlarmLimits, LocalAlarm } from "./localAlarm";
 import { MqttConnectionManager } from "./mqttClient";
@@ -12,7 +13,14 @@ async function main(): Promise<void> {
   const topic = process.env.MQTT_TOPIC ?? "datacenter/room1/readings";
   const host = process.env.MQTT_HOST ?? "localhost";
   const port = Number(process.env.MQTT_PORT ?? "1883");
-  const interval = Number(process.env.INTERVAL_SECONDS ?? "10") * 1000;
+  let intervalSeconds: number;
+  try {
+    intervalSeconds = parseIntervalSeconds(process.env.INTERVAL_SECONDS);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "INTERVAL_SECONDS is invalid");
+    process.exit(1);
+  }
+  const interval = intervalSeconds * 1000;
   const username = process.env.MQTT_USERNAME ?? "";
   const password = process.env.MQTT_PASSWORD ?? "";
   const dbPath = process.env.EDGE_DB ?? path.join(__dirname, "..", "data", "edge_buffer.db");
