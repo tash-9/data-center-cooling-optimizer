@@ -9,6 +9,7 @@ export interface GatewayConfig {
   notificationUrl: string;
   tokenSecret: string;
   rateLimit: number;
+  readRateLimit?: number;
   loginRateLimit?: number;
   timeoutMs?: number;
   corsOrigin?: string;
@@ -25,11 +26,18 @@ interface AuthedRequest extends Request {
   username?: string;
 }
 
+function normalizedPath(req: Request): string {
+  const path = req.path.replace(/\/+$/, "") || "/";
+  return path.toLowerCase();
+}
+
+function isLogin(req: Request): boolean {
+  return req.method === "POST" && normalizedPath(req) === "/auth/login";
+}
+
 function isPublic(req: Request): boolean {
-  return (
-    (req.method === "POST" && req.path === "/auth/login") ||
-    (req.method === "GET" && (req.path === "/health" || req.path === "/metrics"))
-  );
+  const path = normalizedPath(req);
+  return isLogin(req) || (req.method === "GET" && path === "/health");
 }
 
 async function proxy(
@@ -68,10 +76,14 @@ async function proxy(
 
 export function createGateway(config: GatewayConfig) {
   const app = express();
-  const userLimiter = new RateLimiter(config.rateLimit, 60_000);
-  const loginLimiter = new RateLimiter(config.loginRateLimit ?? 10, 60_000);
+  const writeLimiter = new RateLimiter(config.rateLimit, 60_000);
+  const readLimiter = new RateLimiter(config.readRateLimit ?? Math.max(config.rateLimit, 400), 60_000);
+  const loginIpLimiter = new RateLimiter(config.loginRateLimit ?? 10, 60_000);
+  const loginUserLimiter = new RateLimiter(config.loginRateLimit ?? 10, 60_000);
   const timeoutMs = config.timeoutMs ?? 5000;
   const metrics: GatewayMetrics = { requests_total: 0, errors_total: 0, timeouts_total: 0 };
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
   app.use(cors({ origin: config.corsOrigin ?? "http://localhost:5173" }));
   app.use(express.json());
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -97,14 +109,14 @@ export function createGateway(config: GatewayConfig) {
     });
     next();
   });
-  app.get("/metrics", (_req, res) => {
-    res.json(metrics);
-  });
-
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (req.method === "POST" && req.path === "/auth/login") {
-      const key = `login:${req.ip ?? "unknown"}`;
-      if (!loginLimiter.allow(key)) {
+    if (isLogin(req)) {
+      const ipKey = `login-ip:${req.ip ?? "unknown"}`;
+      const username = String((req.body as { username?: unknown } | undefined)?.username ?? "")
+        .trim()
+        .toLowerCase();
+      const userKey = `login-user:${username || "unknown"}`;
+      if (!loginIpLimiter.allow(ipKey) || !loginUserLimiter.allow(userKey)) {
         res.status(429).json({ detail: "login rate limit exceeded" });
         return;
       }
@@ -131,25 +143,31 @@ export function createGateway(config: GatewayConfig) {
   });
 
   app.use((req: AuthedRequest, res: Response, next: NextFunction) => {
-    if (req.method === "GET" && (req.path === "/health" || req.path === "/metrics")) {
+    const path = normalizedPath(req);
+    if (req.method === "GET" && path === "/health") {
       next();
       return;
     }
-    if (req.method === "POST" && req.path === "/auth/login") {
+    if (isLogin(req)) {
       next();
       return;
     }
     const key = `user:${req.username ?? req.ip ?? "unknown"}`;
-    if (!userLimiter.allow(key)) {
+    const limiter = req.method === "GET" ? readLimiter : writeLimiter;
+    if (!limiter.allow(key)) {
       res.status(429).json({ detail: "rate limit exceeded" });
       return;
     }
     next();
   });
 
+  app.get("/metrics", (_req, res) => {
+    res.json(metrics);
+  });
+
   app.use(async (req: Request, res: Response) => {
     try {
-      const notifications = req.path.startsWith("/notifications");
+      const notifications = normalizedPath(req).startsWith("/notifications");
       const target = notifications ? config.notificationUrl : config.coreUrl;
       const extraHeaders: Record<string, string> = {};
       if (notifications && config.serviceKey) extraHeaders["x-service-key"] = config.serviceKey;
@@ -161,6 +179,11 @@ export function createGateway(config: GatewayConfig) {
         detail: timedOut ? "upstream timed out" : error instanceof Error ? error.message : "upstream unavailable",
       });
     }
+  });
+
+  app.use((error: { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+    const invalidJson = error?.type === "entity.parse.failed" || error instanceof SyntaxError;
+    res.status(invalidJson ? 400 : error.status || 500).json({ detail: invalidJson ? "invalid JSON" : "invalid request" });
   });
 
   return app;
