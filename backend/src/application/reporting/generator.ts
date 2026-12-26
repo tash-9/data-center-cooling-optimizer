@@ -62,8 +62,10 @@ export abstract class ReportGenerator {
   protected load(hours: number): ReportData {
     const end = new Date();
     const start = new Date(end.getTime() - hours * 3600_000);
-    const readings = this.monitoring.recent(200);
-    const alerts = this.alerts.recent(20);
+    const readings = this.monitoring.recentSince(hours, undefined, 3000);
+    const alerts = this.alerts
+      .recent(200)
+      .filter((alert) => alert.updatedAt >= start && alert.updatedAt <= end);
     const tree = new ReportGroup("room")
       .add(temperatureTree(readings.map((item) => item.temperatureC)))
       .add(new ReportGroup("alerts").add(new ReportLeaf("count", String(alerts.length))));
