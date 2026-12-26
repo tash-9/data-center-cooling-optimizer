@@ -1,7 +1,7 @@
 import { AlertItem, Reading, Thresholds } from "../types";
 
 export type RoomStatusKind = "ok" | "warning" | "critical";
-export type FreshnessKind = "live" | "stale" | "offline";
+export type FreshnessKind = "live" | "stale" | "offline" | "server";
 
 export interface RoomStatus {
   kind: RoomStatusKind;
@@ -26,7 +26,7 @@ export function freshnessKind(
   requestFailed: boolean,
   now = Date.now(),
 ): FreshnessKind {
-  if (requestFailed) return "offline";
+  if (requestFailed) return "server";
   if (!recordedAt) return "offline";
   const ageMs = now - new Date(recordedAt).getTime();
   if (Number.isNaN(ageMs) || ageMs > 120_000) return "offline";
@@ -35,6 +35,11 @@ export function freshnessKind(
 }
 
 export function freshnessLabel(kind: FreshnessKind, recordedAt: string | undefined, now = Date.now()): string {
+  if (kind === "server") {
+    return recordedAt
+      ? `Server not reachable, showing data from ${formatAge(recordedAt, now)}`
+      : "Server not reachable";
+  }
   if (kind === "offline" && !recordedAt) return "No reading yet";
   if (kind === "offline") return `Edge offline · last reading ${formatAge(recordedAt, now)}`;
   if (kind === "stale") return `Stale · last reading ${formatAge(recordedAt, now)}`;
@@ -65,6 +70,7 @@ export function humanizeAction(action: string | undefined): string {
   if (!action) return "No action";
   const labels: Record<string, string> = {
     increase_cooling: "Increase cooling",
+    reduce_humidity: "Reduce humidity",
     watch_workload: "Watch workload",
     maintain: "Keep current cooling",
   };
@@ -83,6 +89,8 @@ export function buildRoomStatus(
   forecastC: number | undefined,
   recommendation: { action: string; reason: string } | null | undefined,
   thresholds: Thresholds | null,
+  openAlerts: AlertItem[] = [],
+  roomSeverity?: string,
 ): RoomStatus | null {
   if (!latest && forecastC === undefined) return null;
 
@@ -91,36 +99,29 @@ export function buildRoomStatus(
   const humidityLimit = thresholds?.humidity_warn_pct ?? 70;
   const temp = latest?.temperature_c;
   const humidity = latest?.humidity_pct;
+  const unresolved = openAlerts.filter((alert) => (alert.status || "raised") !== "resolved");
+  const criticalAlert = unresolved.find((alert) => alert.severity.toLowerCase().includes("crit"));
+  const warningAlert = unresolved.find((alert) => alert.severity.toLowerCase().includes("warn"));
 
-  if (temp !== undefined && temp >= crit) {
+  if (criticalAlert || roomSeverity === "critical" || (temp !== undefined && temp >= crit)) {
     return {
       kind: "critical",
       title: "Critical temperature",
-      detail: `Room is at ${temp.toFixed(1)} °C. Increase cooling now.`,
+      detail: criticalAlert
+        ? humanizeAlertMessage(criticalAlert.message)
+        : `Room is at ${temp !== undefined ? `${temp.toFixed(1)} °C` : "—"}. Increase cooling now.`,
     };
   }
 
-  if (temp !== undefined && temp >= warn) {
+  if (warningAlert || roomSeverity === "warning" || (temp !== undefined && temp >= warn)) {
     return {
       kind: "warning",
-      title: "Temperature above warning",
-      detail: `Room is at ${temp.toFixed(1)} °C. Warning limit is ${warn} °C.`,
-    };
-  }
-
-  if (forecastC !== undefined && forecastC >= crit) {
-    return {
-      kind: "warning",
-      title: "Forecast may reach critical",
-      detail: `Now ${temp !== undefined ? `${temp.toFixed(1)} °C` : "—"}, expected ${forecastC.toFixed(1)} °C in 15 minutes.`,
-    };
-  }
-
-  if (forecastC !== undefined && forecastC >= warn) {
-    return {
-      kind: "warning",
-      title: "Forecast above warning",
-      detail: `Now ${temp !== undefined ? `${temp.toFixed(1)} °C` : "—"}, expected ${forecastC.toFixed(1)} °C in 15 minutes.`,
+      title: warningAlert?.kind === "humidity" || (humidity !== undefined && humidity >= humidityLimit)
+        ? "Humidity is high"
+        : "Temperature above warning",
+      detail: warningAlert
+        ? humanizeAlertMessage(warningAlert.message)
+        : `Room is at ${temp !== undefined ? `${temp.toFixed(1)} °C` : "—"}. Warning limit is ${warn} °C.`,
     };
   }
 
@@ -209,7 +210,10 @@ export function parseThresholdDraft(draft: {
   if (![warn, crit, humidity].every((value) => Number.isFinite(value) && value > 0)) {
     return { ok: false, error: "Enter positive numbers for every limit." };
   }
+  if (warn < 10 || warn > 60 || crit < 10 || crit > 60) {
+    return { ok: false, error: "Temperature limits must be between 10 and 60 °C." };
+  }
   if (warn >= crit) return { ok: false, error: "Warning must stay below critical." };
-  if (humidity > 100) return { ok: false, error: "Humidity limit cannot exceed 100 %." };
+  if (humidity < 1 || humidity > 100) return { ok: false, error: "Humidity limit must be between 1 and 100 %." };
   return { ok: true, value: { temp_warn_c: warn, temp_crit_c: crit, humidity_warn_pct: humidity } };
 }
