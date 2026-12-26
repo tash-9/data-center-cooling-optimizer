@@ -1,0 +1,14 @@
+import { createGateway } from "./app";
+
+const port = Number(process.env.PORT ?? "8000");
+const host = process.env.HOST ?? "0.0.0.0";
+const app = createGateway({
+  coreUrl: process.env.CORE_URL ?? "http://127.0.0.1:8002",
+  notificationUrl: process.env.NOTIFICATION_URL ?? "http://127.0.0.1:8003",
+  tokenSecret: process.env.TOKEN_SECRET ?? "dev-secret",
+  rateLimit: Number(process.env.RATE_LIMIT ?? "100"),
+});
+
+app.listen(port, host, () => {
+  console.log(`cooling gateway listening on http://${host}:${port}`);
+});

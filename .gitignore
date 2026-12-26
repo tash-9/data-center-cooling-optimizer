@@ -11,6 +11,10 @@ node_modules/
 dashboard/dist/
 backend/dist/
 edge/dist/
+gateway/dist/
+services/notification/dist/
+gateway/node_modules/
+services/notification/node_modules/
 backend/node_modules/
 edge/node_modules/
 .idea/
