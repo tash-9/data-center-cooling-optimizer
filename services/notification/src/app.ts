@@ -72,6 +72,7 @@ export function createNotificationApp(
         return;
       }
       const notifications = store.latest(limit).map((item) => ({
+        event_id: item.eventId,
         alert_id: item.alertId,
         reading_id: item.readingId,
         severity: item.severity,

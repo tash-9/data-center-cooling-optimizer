@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import mqtt from "mqtt";
 import { Alert } from "../domain/models";
 import { AlertObserver } from "../application/alert/observers";
@@ -27,6 +28,7 @@ export class MqttAlertPublisher implements AlertObserver {
   onAlert(alert: Alert): void {
     if (!this.client) return;
     const payload = JSON.stringify({
+      event_id: crypto.randomUUID(),
       alert_id: alert.alertId,
       reading_id: alert.readingId,
       node_id: alert.nodeId,
@@ -34,7 +36,9 @@ export class MqttAlertPublisher implements AlertObserver {
       severity: alert.severity,
       message: alert.message,
       status: alert.status,
+      count: alert.count,
       created_at: alert.createdAt.toISOString(),
+      updated_at: alert.updatedAt.toISOString(),
     });
     this.client.publish(this.topic, payload, { qos: 1 }, (error) => {
       if (error) console.error(`alert mqtt publish failed: ${error.message}`);
