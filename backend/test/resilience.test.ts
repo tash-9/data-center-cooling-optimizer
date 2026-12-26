@@ -146,6 +146,49 @@ test("retry succeeds after a transient prediction failure", async () => {
   assert.equal(calls, 2);
 });
 
+test("slow prediction times out and falls back", async () => {
+  const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000 });
+  const slow: TemperaturePredictor = {
+    name: "linear",
+    async predictNext15Min() {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return 30;
+    },
+    async forecast() {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return { value: 30, modelName: "linear", durationMs: 80 };
+    },
+  };
+  const predictor = new ResilientPredictor(slow, breaker, 20, new Bulkhead(8), 1, 40);
+  const started = Date.now();
+  const outcome = await predictor.forecast([24]);
+  assert.equal(outcome.modelName, "fallback");
+  assert.equal(outcome.value, 24);
+  assert.ok(Date.now() - started < 200);
+});
+
+test("retries stay within the overall prediction budget", async () => {
+  const breaker = new CircuitBreaker({ failureThreshold: 5, cooldownMs: 10_000 });
+  let calls = 0;
+  const slow: TemperaturePredictor = {
+    name: "linear",
+    async predictNext15Min() {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      throw new Error("still slow");
+    },
+    forecast() {
+      return forecastFromPredict(this, []);
+    },
+  };
+  const predictor = new ResilientPredictor(slow, breaker, 30, new Bulkhead(8), 3, 70);
+  const started = Date.now();
+  const outcome = await predictor.forecast([22]);
+  assert.equal(outcome.modelName, "fallback");
+  assert.ok(Date.now() - started < 180);
+  assert.ok(calls <= 3);
+});
+
 test("http predictor posts temperatures to the prediction service", async () => {
   const server = await import("node:http").then(({ createServer }) => {
     const httpServer = createServer((req, res) => {
@@ -154,6 +197,7 @@ test("http predictor posts temperatures to the prediction service", async () => 
       req.on("end", () => {
         const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { temperatures: number[] };
         res.setHeader("content-type", "application/json");
+        res.setHeader("x-seen-key", String(req.headers["x-service-key"] ?? ""));
         res.end(JSON.stringify({ value: body.temperatures.at(-1), model: "linear" }));
       });
     });
@@ -169,7 +213,7 @@ test("http predictor posts temperatures to the prediction service", async () => 
     });
   });
   try {
-    const predictor = new HttpPredictor("linear", server.baseUrl, 1000);
+    const predictor = new HttpPredictor("linear", server.baseUrl, 1000, "test-service-key");
     assert.equal(await predictor.predictNext15Min([24.2, 25.1]), 25.1);
   } finally {
     server.close();

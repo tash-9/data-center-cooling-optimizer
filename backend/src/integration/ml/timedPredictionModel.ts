@@ -6,7 +6,7 @@ export class TimedPredictionModel implements TemperaturePredictor {
 
   constructor(
     private readonly inner: TemperaturePredictor,
-    private readonly budgetMs = 1000,
+    private readonly budgetMs = 500,
   ) {}
 
   get name(): string {

@@ -2,15 +2,16 @@ import { Bulkhead } from "../../resilience/bulkhead";
 import { CircuitBreaker } from "../../resilience/circuitBreaker";
 import { retry } from "../../resilience/retry";
 import { ForecastOutcome, TemperaturePredictor } from "./temperaturePredictor";
-import { withTimeout } from "./timeout";
+import { TimeoutError, withTimeout } from "./timeout";
 
 export class ResilientPredictor implements TemperaturePredictor {
   constructor(
     private readonly inner: TemperaturePredictor,
     private readonly breaker: CircuitBreaker,
-    private readonly timeoutMs = 1000,
+    private readonly timeoutMs = 500,
     private readonly bulkhead: Bulkhead = new Bulkhead(8),
     private readonly retryAttempts = 2,
+    private readonly budgetMs = 1500,
   ) {}
 
   get name(): string {
@@ -27,7 +28,11 @@ export class ResilientPredictor implements TemperaturePredictor {
       const outcome = await this.bulkhead.execute(() =>
         this.breaker.execute(() =>
           retry(
-            () => withTimeout(this.inner.forecast(temperatures), this.timeoutMs),
+            () => {
+              const remaining = this.budgetMs - (Date.now() - started);
+              if (remaining <= 0) throw new TimeoutError(this.budgetMs);
+              return withTimeout(this.inner.forecast(temperatures), Math.min(this.timeoutMs, remaining));
+            },
             { attempts: this.retryAttempts, baseDelayMs: 20 },
           ),
         ),
