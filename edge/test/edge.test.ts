@@ -12,6 +12,7 @@ import { RoomSimulator } from "../src/simulator";
 import { SensorPayload } from "../src/buffer/readingBuffer";
 import { LocalAlarm } from "../src/localAlarm";
 import { validateReading } from "../src/validateReading";
+import { PUBLISH_TIMEOUT_MS } from "../src/timeout";
 
 function reading(id: string): SensorPayload {
   return {
@@ -150,6 +151,32 @@ test("invalid readings cannot start or clear the alarm", async () => {
   await service.handleReading({ ...reading("cool-1"), temperature_c: 29.5 });
   assert.equal(alarm.active, false);
   assert.equal(logs.filter((line) => line.startsWith("local alarm")).length, 2);
+});
+
+test("sqlite buffer replays oldest readings first", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "edge-")), "edge.db");
+  const buffer = new SqliteBuffer(file);
+  buffer.save({ ...reading("z-new"), recorded_at: "2026-12-22T00:00:02.000Z" });
+  buffer.save({ ...reading("a-old"), recorded_at: "2026-12-22T00:00:01.000Z" });
+  assert.deepEqual(
+    buffer.pending().map((item) => item.reading_id),
+    ["z-new", "a-old"],
+  );
+});
+
+test("BUG-04 a hung publish times out and sampling can continue", { timeout: 15_000 }, async () => {
+  const alarm = new LocalAlarm({ critC: 32, clearC: 30 }, () => undefined);
+  const publisher = new FakePublisher();
+  publisher.publish = () => new Promise(() => undefined);
+  const service = new EdgeService(new InMemoryBuffer(), publisher, "datacenter/room1/readings", alarm);
+  assert.equal(service.acceptReading({ ...reading("hot-hang"), temperature_c: 33 }), true);
+  assert.equal(alarm.active, true);
+  const started = Date.now();
+  const sent = await service.handleReading({ ...reading("hang-2"), temperature_c: 33.2 });
+  assert.equal(sent, false);
+  assert.ok(Date.now() - started >= PUBLISH_TIMEOUT_MS - 50);
+  assert.equal(service.acceptReading({ ...reading("after-hang"), temperature_c: 33.4 }), true);
+  assert.equal(alarm.active, true);
 });
 
 test("alarm runs before publish and logs only transitions", async () => {
