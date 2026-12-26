@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { HttpPredictor } from "../src/integration/ml/httpPredictor";
 import { ResilientPredictor } from "../src/integration/ml/resilientPredictor";
-import { TemperaturePredictor } from "../src/integration/ml/temperaturePredictor";
+import { ForecastOutcome, TemperaturePredictor, forecastFromPredict } from "../src/integration/ml/temperaturePredictor";
+import { Bulkhead } from "../src/resilience/bulkhead";
 import { CircuitBreaker, CircuitOpenError } from "../src/resilience/circuitBreaker";
 import { Clock } from "../src/resilience/clock";
+import { retry } from "../src/resilience/retry";
 
 class FakeClock implements Clock {
   constructor(private current = 0) {}
@@ -23,12 +25,34 @@ class FailingPredictor implements TemperaturePredictor {
     this.calls += 1;
     throw new Error("prediction down");
   }
+  forecast(temperatures: number[]): Promise<ForecastOutcome> {
+    return forecastFromPredict(this, temperatures);
+  }
 }
 
 class OkPredictor implements TemperaturePredictor {
   readonly name = "linear";
   async predictNext15Min(temperatures: number[]): Promise<number> {
     return temperatures[temperatures.length - 1] + 0.5;
+  }
+  forecast(temperatures: number[]): Promise<ForecastOutcome> {
+    return forecastFromPredict(this, temperatures);
+  }
+}
+
+class SlowPredictor implements TemperaturePredictor {
+  readonly name = "linear";
+  active = 0;
+  maxActive = 0;
+  async predictNext15Min(): Promise<number> {
+    this.active += 1;
+    this.maxActive = Math.max(this.maxActive, this.active);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    this.active -= 1;
+    return 25;
+  }
+  forecast(temperatures: number[]): Promise<ForecastOutcome> {
+    return forecastFromPredict(this, temperatures);
   }
 }
 
@@ -52,23 +76,74 @@ test("open breaker uses the last reading and labels the forecast fallback", asyn
   const clock = new FakeClock();
   const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000 }, clock);
   const inner = new FailingPredictor();
-  const predictor = new ResilientPredictor(inner, breaker, 50);
-  assert.equal(await predictor.predictNext15Min([24.2, 33.4]), 33.4);
-  assert.equal(predictor.name, "fallback");
-  assert.equal(await predictor.predictNext15Min([24.2, 33.4]), 33.4);
-  assert.equal(await predictor.predictNext15Min([24.2, 33.4]), 33.4);
+  const predictor = new ResilientPredictor(inner, breaker, 50, new Bulkhead(8), 1);
+  const first = await predictor.forecast([24.2, 33.4]);
+  assert.equal(first.value, 33.4);
+  assert.equal(first.modelName, "fallback");
+  await predictor.forecast([24.2, 33.4]);
+  await predictor.forecast([24.2, 33.4]);
   assert.equal(breaker.current, "OPEN");
   const callsAfterOpen = inner.calls;
-  assert.equal(await predictor.predictNext15Min([21]), 21);
+  const fallback = await predictor.forecast([21]);
+  assert.equal(fallback.value, 21);
   assert.equal(inner.calls, callsAfterOpen);
-  assert.equal(predictor.name, "fallback");
+  assert.equal(fallback.modelName, "fallback");
 });
 
 test("successful forecast keeps the inner model name", async () => {
   const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000 });
   const predictor = new ResilientPredictor(new OkPredictor(), breaker, 50);
-  assert.equal(await predictor.predictNext15Min([24]), 24.5);
-  assert.equal(predictor.name, "linear");
+  const outcome = await predictor.forecast([24]);
+  assert.equal(outcome.value, 24.5);
+  assert.equal(outcome.modelName, "linear");
+});
+
+test("overlapping forecasts keep their own model labels", async () => {
+  const breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000 });
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const inner: TemperaturePredictor = {
+    name: "linear",
+    async predictNext15Min() {
+      await gate;
+      return 25;
+    },
+    async forecast() {
+      await gate;
+      return { value: 25, modelName: "linear", durationMs: 1 };
+    },
+  };
+  const predictor = new ResilientPredictor(inner, breaker, 200, new Bulkhead(8), 1);
+  const pending = predictor.forecast([24]);
+  const failed = new ResilientPredictor(new FailingPredictor(), breaker, 50, new Bulkhead(8), 1);
+  const fallback = await failed.forecast([30]);
+  release?.();
+  const ok = await pending;
+  assert.equal(ok.modelName, "linear");
+  assert.equal(fallback.modelName, "fallback");
+});
+
+test("bulkhead rejects extra concurrent prediction calls", async () => {
+  const bulkhead = new Bulkhead(1);
+  const first = bulkhead.execute(() => new Promise((resolve) => setTimeout(() => resolve("a"), 30)));
+  await assert.rejects(() => bulkhead.execute(async () => "b"));
+  assert.equal(await first, "a");
+});
+
+test("retry succeeds after a transient prediction failure", async () => {
+  let calls = 0;
+  const value = await retry(
+    async () => {
+      calls += 1;
+      if (calls < 2) throw new Error("temporary");
+      return 26.1;
+    },
+    { attempts: 2, baseDelayMs: 1, sleep: async () => undefined },
+  );
+  assert.equal(value, 26.1);
+  assert.equal(calls, 2);
 });
 
 test("http predictor posts temperatures to the prediction service", async () => {

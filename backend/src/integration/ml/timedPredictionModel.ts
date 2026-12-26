@@ -1,4 +1,4 @@
-import { TemperaturePredictor } from "./temperaturePredictor";
+import { ForecastOutcome, TemperaturePredictor } from "./temperaturePredictor";
 
 export class TimedPredictionModel implements TemperaturePredictor {
   lastDurationMs = 0;
@@ -14,10 +14,14 @@ export class TimedPredictionModel implements TemperaturePredictor {
   }
 
   async predictNext15Min(temperatures: number[]): Promise<number> {
+    return (await this.forecast(temperatures)).value;
+  }
+
+  async forecast(temperatures: number[]): Promise<ForecastOutcome> {
     const started = Date.now();
-    const value = await this.inner.predictNext15Min(temperatures);
+    const outcome = await this.inner.forecast(temperatures);
     this.lastDurationMs = Date.now() - started;
     this.withinBudget = this.lastDurationMs <= this.budgetMs;
-    return value;
+    return { ...outcome, durationMs: this.lastDurationMs };
   }
 }

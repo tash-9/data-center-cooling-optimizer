@@ -9,13 +9,13 @@ export class PredictionModule {
   ) {}
 
   async forecast(reading: SensorReading, history: number[]): Promise<Prediction> {
-    const value = await this.modelService.forecast(history);
+    const outcome = await this.modelService.forecast(history);
     const prediction: Prediction = {
       readingId: reading.readingId,
-      predictedTempC: value,
+      predictedTempC: outcome.value,
       horizonMinutes: 15,
-      modelName: this.modelService.modelName,
-      durationMs: this.modelService.lastDurationMs,
+      modelName: outcome.modelName,
+      durationMs: outcome.durationMs,
       createdAt: new Date(),
     };
     this.predictions.save(prediction);

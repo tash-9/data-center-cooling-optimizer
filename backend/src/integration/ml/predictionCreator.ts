@@ -1,9 +1,10 @@
+import { Bulkhead } from "../../resilience/bulkhead";
 import { CircuitBreaker } from "../../resilience/circuitBreaker";
 import { HttpPredictor } from "./httpPredictor";
 import { PythonSklearnPredictor } from "./pythonSklearnPredictor";
 import { PythonMlWorker } from "./pythonWorker";
 import { ResilientPredictor } from "./resilientPredictor";
-import { TemperaturePredictor } from "./temperaturePredictor";
+import { ForecastOutcome, TemperaturePredictor } from "./temperaturePredictor";
 import { TimedPredictionModel } from "./timedPredictionModel";
 
 export interface PredictorRuntime {
@@ -11,6 +12,8 @@ export interface PredictorRuntime {
   predictionUrl?: string;
   timeoutMs?: number;
   breaker: CircuitBreaker;
+  bulkhead?: Bulkhead;
+  retryAttempts?: number;
 }
 
 export abstract class PredictionService {
@@ -18,7 +21,13 @@ export abstract class PredictionService {
 
   constructor(protected readonly runtime: PredictorRuntime) {
     this.predictor = new TimedPredictionModel(
-      new ResilientPredictor(this.createPredictor(), runtime.breaker, runtime.timeoutMs ?? 1000),
+      new ResilientPredictor(
+        this.createPredictor(),
+        runtime.breaker,
+        runtime.timeoutMs ?? 1000,
+        runtime.bulkhead ?? new Bulkhead(8),
+        runtime.retryAttempts ?? 2,
+      ),
     );
   }
 
@@ -36,8 +45,8 @@ export abstract class PredictionService {
     return this.predictor.withinBudget;
   }
 
-  forecast(temperatures: number[]): Promise<number> {
-    return this.predictor.predictNext15Min(temperatures);
+  forecast(temperatures: number[]): Promise<ForecastOutcome> {
+    return this.predictor.forecast(temperatures);
   }
 
   protected innerPredictor(modelName: string): TemperaturePredictor {

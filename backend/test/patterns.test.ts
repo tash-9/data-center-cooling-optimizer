@@ -53,7 +53,8 @@ test("linear forecast stays near latest reading after a spike", async () => {
   await worker.start();
   try {
     const forecast = await creatorFromConfig("linear", testRuntime(worker)).forecast([24.2, 33.4]);
-    assert.ok(forecast >= 29.4 && forecast <= 37.4);
+    assert.ok(forecast.value >= 29.4 && forecast.value <= 37.4);
+    assert.equal(forecast.modelName, "linear");
   } finally {
     worker.stop();
   }

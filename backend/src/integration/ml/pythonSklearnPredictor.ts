@@ -1,5 +1,5 @@
 import { PythonMlWorker } from "./pythonWorker";
-import { TemperaturePredictor } from "./temperaturePredictor";
+import { ForecastOutcome, TemperaturePredictor, forecastFromPredict } from "./temperaturePredictor";
 
 export class PythonSklearnPredictor implements TemperaturePredictor {
   constructor(
@@ -9,5 +9,9 @@ export class PythonSklearnPredictor implements TemperaturePredictor {
 
   predictNext15Min(temperatures: number[]): Promise<number> {
     return this.worker.predict(this.name, temperatures);
+  }
+
+  forecast(temperatures: number[]): Promise<ForecastOutcome> {
+    return forecastFromPredict(this, temperatures);
   }
 }

@@ -1,6 +1,10 @@
-import { TemperaturePredictor } from "./temperaturePredictor";
+import { ForecastOutcome, TemperaturePredictor } from "./temperaturePredictor";
+
+const MAX_TEMPERATURES = 120;
 
 export class HttpPredictor implements TemperaturePredictor {
+  private index = 0;
+
   constructor(
     readonly name: string,
     private readonly baseUrl: string,
@@ -8,22 +12,41 @@ export class HttpPredictor implements TemperaturePredictor {
   ) {}
 
   async predictNext15Min(temperatures: number[]): Promise<number> {
+    return (await this.forecast(temperatures)).value;
+  }
+
+  async forecast(temperatures: number[]): Promise<ForecastOutcome> {
+    const started = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
-      const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/predict`, {
+      const response = await fetch(`${this.nextBaseUrl()}/predict`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: this.name, temperatures }),
+        body: JSON.stringify({ model: this.name, temperatures: temperatures.slice(-MAX_TEMPERATURES) }),
         signal: controller.signal,
       });
-      const body = (await response.json().catch(() => ({}))) as { value?: number; detail?: string };
+      const body = (await response.json().catch(() => ({}))) as { value?: number; model?: string; detail?: string };
       if (!response.ok || typeof body.value !== "number") {
         throw new Error(body.detail ?? "prediction service returned no forecast");
       }
-      return body.value;
+      return {
+        value: body.value,
+        modelName: body.model || this.name,
+        durationMs: Date.now() - started,
+      };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private nextBaseUrl(): string {
+    const urls = this.baseUrl
+      .split(",")
+      .map((item) => item.trim().replace(/\/$/, ""))
+      .filter(Boolean);
+    const url = urls[this.index % urls.length] ?? this.baseUrl.replace(/\/$/, "");
+    this.index += 1;
+    return url;
   }
 }
