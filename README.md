@@ -123,7 +123,8 @@ The edge tests cover invalid readings, alarm start, alarm clear, and the rule th
 
 ```powershell
 copy .env.example .env
-docker compose up --build
+docker compose up --build -d
+docker compose ps
 ```
 
-Compose publishes the dashboard on port 5174 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network. Prediction starts as three copies. Mosquitto rejects anonymous clients. Prediction and Notification need `SERVICE_KEY` from `.env`. The edge alarm limits come from `EDGE_CRIT_C` and `EDGE_CLEAR_C`. The cooling report compares repeat-last-reading, Linear, and Random Forest on the same held-out test data. See `docs/final-report.md`.
+Compose succeeded when `docker compose ps` shows every service `Up`, Mosquitto and all three prediction copies `healthy`, gateway on port 8000, dashboard on port 5174, and Mosquitto on port 1883. The core API, prediction service, and notification service stay on the internal network. Then check `GET http://127.0.0.1:8000/health`, the dashboard on port 5174, and an edge log line `published edge-1-...`. Match that `reading_id` in backend storage. Anonymous MQTT publishing must be refused. Prediction and Notification need `SERVICE_KEY` from `.env`. The edge alarm limits come from `EDGE_CRIT_C` and `EDGE_CLEAR_C`. The cooling report compares repeat-last-reading, Linear, and Random Forest on the same held-out test data. Full Compose, security, limit, and recovery checks are in `docs/final-report.md`.
