@@ -3,10 +3,11 @@ import { login } from "../services/api";
 import { Session } from "../types";
 
 interface LoginPageProps {
+  notice?: string;
   onLogin: (session: Session) => void;
 }
 
-export default function LoginPage({ onLogin }: LoginPageProps) {
+export default function LoginPage({ notice, onLogin }: LoginPageProps) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin123");
   const [error, setError] = useState("");
@@ -44,7 +45,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
           <input
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            className="h-11 rounded-xl border border-dc-border bg-white px-3 font-sans"
+            className="h-11 rounded-xl border border-dc-border bg-dc-canvas px-3 font-sans text-dc-ink"
             autoComplete="username"
           />
         </label>
@@ -54,10 +55,11 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="h-11 rounded-xl border border-dc-border bg-white px-3 font-sans"
+            className="h-11 rounded-xl border border-dc-border bg-dc-canvas px-3 font-sans text-dc-ink"
             autoComplete="current-password"
           />
         </label>
+        {notice ? <p className="m-0 text-sm text-dc-warn-ink">{notice}</p> : null}
         {error ? <p className="m-0 text-sm text-dc-crit">{error}</p> : null}
         <button
           type="submit"

@@ -1,5 +1,11 @@
 import { RecommendationRepository, ThresholdRepository } from "../../data_access/interfaces";
-import { Anomaly, Prediction, Recommendation, SensorReading } from "../../domain/models";
+import {
+  Anomaly,
+  Prediction,
+  Recommendation,
+  RecommendationDecision,
+  SensorReading,
+} from "../../domain/models";
 
 export class RecommendationService {
   constructor(
@@ -33,5 +39,32 @@ export class RecommendationService {
 
   latest(): Recommendation | null {
     return this.recommendations.latest();
+  }
+
+  forReading(readingId: string): Recommendation | null {
+    return this.recommendations.forReading(readingId);
+  }
+
+  decisionFor(readingId: string): RecommendationDecision | null {
+    return this.recommendations.decisionFor(readingId);
+  }
+
+  decide(
+    readingId: string,
+    nodeId: string,
+    decision: "accepted" | "declined",
+    username: string,
+  ): RecommendationDecision {
+    const recommendation = this.recommendations.forReading(readingId);
+    if (!recommendation) throw new Error("recommendation not found");
+    const record: RecommendationDecision = {
+      readingId,
+      nodeId,
+      decision,
+      username,
+      createdAt: new Date(),
+    };
+    this.recommendations.saveDecision(record);
+    return record;
   }
 }

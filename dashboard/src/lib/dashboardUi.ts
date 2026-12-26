@@ -1,6 +1,7 @@
 import { AlertItem, Reading, Thresholds } from "../types";
 
 export type RoomStatusKind = "ok" | "warning" | "critical";
+export type FreshnessKind = "live" | "stale" | "offline";
 
 export interface RoomStatus {
   kind: RoomStatusKind;
@@ -8,23 +9,49 @@ export interface RoomStatus {
   detail: string;
 }
 
-export function formatSecondsAgo(updatedAt: number | null, now = Date.now()): string {
-  if (!updatedAt) return "—";
-  const seconds = Math.max(0, Math.round((now - updatedAt) / 1000));
+export function formatAge(isoOrMs: string | number | null | undefined, now = Date.now()): string {
+  if (isoOrMs === null || isoOrMs === undefined || isoOrMs === "") return "—";
+  const then = typeof isoOrMs === "number" ? isoOrMs : new Date(isoOrMs).getTime();
+  if (Number.isNaN(then)) return "—";
+  const seconds = Math.max(0, Math.round((now - then) / 1000));
   if (seconds < 60) return `${seconds} s ago`;
   const minutes = Math.round(seconds / 60);
-  return `${minutes} min ago`;
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return `${hours} h ago`;
 }
 
-export function formatAlertTime(iso: string): string {
+export function freshnessKind(
+  recordedAt: string | undefined,
+  requestFailed: boolean,
+  now = Date.now(),
+): FreshnessKind {
+  if (requestFailed) return "offline";
+  if (!recordedAt) return "offline";
+  const ageMs = now - new Date(recordedAt).getTime();
+  if (Number.isNaN(ageMs) || ageMs > 120_000) return "offline";
+  if (ageMs > 30_000) return "stale";
+  return "live";
+}
+
+export function freshnessLabel(kind: FreshnessKind, recordedAt: string | undefined, now = Date.now()): string {
+  if (kind === "offline" && !recordedAt) return "No reading yet";
+  if (kind === "offline") return `Edge offline · last reading ${formatAge(recordedAt, now)}`;
+  if (kind === "stale") return `Stale · last reading ${formatAge(recordedAt, now)}`;
+  return `Live · last reading ${formatAge(recordedAt, now)}`;
+}
+
+export function formatAlertWhen(iso: string, now = Date.now()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleTimeString(undefined, {
+  const stamp = date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-    second: "2-digit",
     hour12: false,
   });
+  return `${stamp} · ${formatAge(iso, now)}`;
 }
 
 export function alertTone(severity: string): "warning" | "critical" | "default" {
@@ -151,8 +178,7 @@ export function forecastHint(
   const last = readings[readings.length - 1]?.temperature_c;
   if (last === undefined) return model || "—";
   const delta = forecastC - last;
-  const trend =
-    Math.abs(delta) < 0.05 ? "Steady" : delta > 0 ? "Rising" : "Falling";
+  const trend = Math.abs(delta) < 0.05 ? "Steady" : delta > 0 ? "Rising" : "Falling";
   const timing = durationMs !== undefined && durationMs !== null ? ` · ${durationMs} ms` : "";
   return model ? `${trend} · ${model}${timing}` : `${trend}${timing}`;
 }
@@ -164,12 +190,26 @@ export function workloadHint(workload: number | undefined): string {
   return "Within normal range";
 }
 
-export function nodeLabel(latest: Reading | undefined): string {
-  if (!latest) return "Waiting for readings";
-  return `Node ${latest.node_id}`;
+export function visibleAlerts(alerts: AlertItem[], expanded: boolean): AlertItem[] {
+  const unresolved = alerts.filter((alert) => (alert.status || "raised") !== "resolved");
+  const resolved = alerts.filter((alert) => alert.status === "resolved");
+  const ordered = [...unresolved, ...resolved];
+  if (expanded) return ordered;
+  return ordered.slice(0, 4);
 }
 
-export function visibleAlerts(alerts: AlertItem[], expanded: boolean): AlertItem[] {
-  if (expanded) return alerts;
-  return alerts.slice(0, 3);
+export function parseThresholdDraft(draft: {
+  temp_warn_c: string;
+  temp_crit_c: string;
+  humidity_warn_pct: string;
+}): { ok: true; value: Thresholds } | { ok: false; error: string } {
+  const warn = Number(draft.temp_warn_c);
+  const crit = Number(draft.temp_crit_c);
+  const humidity = Number(draft.humidity_warn_pct);
+  if (![warn, crit, humidity].every((value) => Number.isFinite(value) && value > 0)) {
+    return { ok: false, error: "Enter positive numbers for every limit." };
+  }
+  if (warn >= crit) return { ok: false, error: "Warning must stay below critical." };
+  if (humidity > 100) return { ok: false, error: "Humidity limit cannot exceed 100 %." };
+  return { ok: true, value: { temp_warn_c: warn, temp_crit_c: crit, humidity_warn_pct: humidity } };
 }

@@ -2,7 +2,11 @@ import cors from "cors";
 import express, { Express } from "express";
 import { creatorFromConfig } from "../integration/ml/predictionCreator";
 import { PythonMlWorker } from "../integration/ml/pythonWorker";
-import { CommandInvoker, UpdateThresholdCommand } from "../application/alert/commands";
+import {
+  CommandInvoker,
+  RecordRecommendationDecisionCommand,
+  UpdateThresholdCommand,
+} from "../application/alert/commands";
 import { AlertRuleChecker } from "../application/alert/checker";
 import { AlertMessageWriter } from "../application/alert/formatter";
 import {
@@ -41,7 +45,9 @@ import {
   InMemoryUserRepository,
 } from "../data_access/memory";
 import { Thresholds, User } from "../domain/models";
+import { CircuitBreaker } from "../resilience/circuitBreaker";
 import { createApp } from "../presentation/http";
+import { MqttAlertPublisher } from "../presentation/mqttAlertPublisher";
 import { MqttSubscriber } from "../presentation/mqttSubscriber";
 
 export interface Container {
@@ -60,8 +66,16 @@ export interface Container {
   auditLog: AuditAlertObserver;
   notifier: NotifyingObserver;
   mqtt: MqttSubscriber | null;
-  mlWorker: PythonMlWorker;
+  alertEvents: MqttAlertPublisher | null;
+  mlWorker: PythonMlWorker | null;
+  breaker: CircuitBreaker;
   thresholdCommand(next: Thresholds): UpdateThresholdCommand;
+  recommendationDecisionCommand(
+    readingId: string,
+    nodeId: string,
+    decision: "accepted" | "declined",
+    username: string,
+  ): RecordRecommendationDecisionCommand;
 }
 
 function seedUsers(users: UserRepository): void {
@@ -114,9 +128,24 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   seedUsers(users);
 
   const monitoring = new MonitoringService(readings);
-  const mlWorker = new PythonMlWorker();
-  await mlWorker.start();
-  const prediction = new PredictionModule(creatorFromConfig(config.predictionModel, mlWorker), predictions);
+  const breaker = new CircuitBreaker({
+    failureThreshold: config.breakerThreshold,
+    cooldownMs: config.breakerCooldownMs,
+  });
+  let mlWorker: PythonMlWorker | null = null;
+  if (!config.predictionUrl) {
+    mlWorker = new PythonMlWorker();
+    await mlWorker.start();
+  }
+  const prediction = new PredictionModule(
+    creatorFromConfig(config.predictionModel, {
+      worker: mlWorker,
+      predictionUrl: config.predictionUrl || undefined,
+      timeoutMs: config.predictionTimeoutMs,
+      breaker,
+    }),
+    predictions,
+  );
   const anomaly = new AnomalyDetectionService(anomalies, thresholds, detectorFromConfig(config.anomalyStrategy));
   const recommendation = new RecommendationService(recommendations, thresholds);
   const publisher = new AlertPublisher();
@@ -126,7 +155,19 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   publisher.subscribe(dashboardFeed);
   publisher.subscribe(auditLog);
   publisher.subscribe(notifier);
+  let alertEvents: MqttAlertPublisher | null = null;
+  if (config.mqttEventsEnabled) {
+    alertEvents = new MqttAlertPublisher(config.mqttHost, config.mqttPort, config.mqttAlertTopic);
+    alertEvents.start();
+    publisher.subscribe(alertEvents);
+  }
   const alerts = new AlertService(new AlertRuleChecker(), new AlertMessageWriter(), alertsRepo, publisher);
+  alerts.reconcileLegacy((nodeId) => {
+    const latest = monitoring.recent(1, nodeId)[0];
+    if (!latest) return false;
+    const limits = thresholds.get();
+    return latest.temperatureC < limits.tempWarnC && latest.humidityPct < limits.humidityWarnPct;
+  });
   const reporting = new ReportingService(monitoring, prediction, recommendation, alerts);
   const ingest = new ReadingPipelineFacade(monitoring, prediction, anomaly, recommendation, alerts);
   const commands = new CommandInvoker();
@@ -151,9 +192,14 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     auditLog,
     notifier,
     mqtt: null,
+    alertEvents,
     mlWorker,
+    breaker,
     thresholdCommand(next: Thresholds) {
       return new UpdateThresholdCommand(thresholds, next);
+    },
+    recommendationDecisionCommand(readingId, nodeId, decision, username) {
+      return new RecordRecommendationDecisionCommand(recommendation, readingId, nodeId, decision, username);
     },
   };
 

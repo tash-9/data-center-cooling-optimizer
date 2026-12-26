@@ -3,6 +3,7 @@ import {
   Anomaly,
   Prediction,
   Recommendation,
+  RecommendationDecision,
   SensorReading,
   Thresholds,
   User,
@@ -39,6 +40,17 @@ export class InMemoryReadingRepository implements ReadingRepository {
       .slice(-limit);
   }
 
+  latestSince(since: Date, nodeId?: string, limit = 500): SensorReading[] {
+    return this.order
+      .map((id) => this.rows.get(id)!)
+      .filter((reading) => reading.recordedAt >= since && (!nodeId || reading.nodeId === nodeId))
+      .slice(-limit);
+  }
+
+  listNodeIds(): string[] {
+    return [...new Set(this.order.map((id) => this.rows.get(id)!.nodeId))];
+  }
+
   count(): number {
     return this.rows.size;
   }
@@ -51,6 +63,9 @@ export class InMemoryPredictionRepository implements PredictionRepository {
   }
   latest(): Prediction | null {
     return this.rows.at(-1) ?? null;
+  }
+  forReading(readingId: string): Prediction | null {
+    return [...this.rows].reverse().find((row) => row.readingId === readingId) ?? null;
   }
 }
 
@@ -72,6 +87,17 @@ export class InMemoryRecommendationRepository implements RecommendationRepositor
   latest(): Recommendation | null {
     return this.rows.at(-1) ?? null;
   }
+  forReading(readingId: string): Recommendation | null {
+    return [...this.rows].reverse().find((row) => row.readingId === readingId) ?? null;
+  }
+  saveDecision(decision: RecommendationDecision): void {
+    this.decisions = this.decisions.filter((row) => row.readingId !== decision.readingId);
+    this.decisions.push(decision);
+  }
+  decisionFor(readingId: string): RecommendationDecision | null {
+    return this.decisions.find((row) => row.readingId === readingId) ?? null;
+  }
+  private decisions: RecommendationDecision[] = [];
 }
 
 export class InMemoryAlertRepository implements AlertRepository {
@@ -80,7 +106,14 @@ export class InMemoryAlertRepository implements AlertRepository {
     this.rows.push(alert);
   }
   latest(limit = 50): Alert[] {
-    return [...this.rows.slice(-limit)].reverse();
+    return [...this.rows]
+      .sort((left, right) => {
+        const leftOpen = left.status === "resolved" ? 1 : 0;
+        const rightOpen = right.status === "resolved" ? 1 : 0;
+        if (leftOpen !== rightOpen) return leftOpen - rightOpen;
+        return right.updatedAt.getTime() - left.updatedAt.getTime();
+      })
+      .slice(0, limit);
   }
   get(alertId: string): Alert | null {
     return this.rows.find((alert) => alert.alertId === alertId) ?? null;
@@ -89,6 +122,16 @@ export class InMemoryAlertRepository implements AlertRepository {
     const index = this.rows.findIndex((row) => row.alertId === alert.alertId);
     if (index < 0) throw new Error(alert.alertId);
     this.rows[index] = alert;
+  }
+  findOpen(nodeId: string, kind: string): Alert | null {
+    return (
+      [...this.rows]
+        .reverse()
+        .find((alert) => alert.nodeId === nodeId && alert.kind === kind && alert.status !== "resolved") ?? null
+    );
+  }
+  openForNode(nodeId: string): Alert[] {
+    return this.rows.filter((alert) => alert.nodeId === nodeId && alert.status !== "resolved");
   }
 }
 

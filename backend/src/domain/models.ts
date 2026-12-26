@@ -108,13 +108,31 @@ export interface Recommendation {
   createdAt: Date;
 }
 
+export interface RecommendationDecision {
+  readingId: string;
+  nodeId: string;
+  decision: "accepted" | "declined";
+  username: string;
+  createdAt: Date;
+}
+
 export interface Alert {
   alertId: string;
   readingId: string;
+  nodeId: string;
+  kind: string;
   severity: string;
   message: string;
   createdAt: Date;
+  updatedAt: Date;
   status: string;
+  count: number;
+}
+
+export function alertKindFamily(kind: string): string {
+  if (kind.startsWith("temperature") || kind === "forecast_divergence") return "temperature";
+  if (kind.startsWith("humidity")) return "humidity";
+  return kind || "temperature";
 }
 
 export interface Thresholds {

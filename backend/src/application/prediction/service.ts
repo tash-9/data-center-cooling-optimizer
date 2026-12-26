@@ -25,4 +25,8 @@ export class PredictionModule {
   latest(): Prediction | null {
     return this.predictions.latest();
   }
+
+  forReading(readingId: string): Prediction | null {
+    return this.predictions.forReading(readingId);
+  }
 }

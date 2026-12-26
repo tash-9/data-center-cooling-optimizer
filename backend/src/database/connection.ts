@@ -35,13 +35,24 @@ CREATE TABLE IF NOT EXISTS recommendations (
   reason TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS recommendation_decisions (
+  reading_id TEXT PRIMARY KEY,
+  node_id TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  username TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS alerts (
   alert_id TEXT PRIMARY KEY,
   reading_id TEXT NOT NULL,
+  node_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'temperature',
   severity TEXT NOT NULL,
   message TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'raised'
+  updated_at TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'raised',
+  occurrence_count INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS thresholds (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -67,6 +78,20 @@ export class SqliteDatabase {
     if (!columns.some((column) => column.name === "status")) {
       this.conn.exec("ALTER TABLE alerts ADD COLUMN status TEXT NOT NULL DEFAULT 'raised'");
     }
+    const alertColumns = this.conn.prepare("PRAGMA table_info(alerts)").all() as Array<{ name: string }>;
+    if (!alertColumns.some((column) => column.name === "node_id")) {
+      this.conn.exec("ALTER TABLE alerts ADD COLUMN node_id TEXT NOT NULL DEFAULT ''");
+    }
+    if (!alertColumns.some((column) => column.name === "kind")) {
+      this.conn.exec("ALTER TABLE alerts ADD COLUMN kind TEXT NOT NULL DEFAULT 'temperature'");
+    }
+    if (!alertColumns.some((column) => column.name === "updated_at")) {
+      this.conn.exec("ALTER TABLE alerts ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
+    }
+    if (!alertColumns.some((column) => column.name === "occurrence_count")) {
+      this.conn.exec("ALTER TABLE alerts ADD COLUMN occurrence_count INTEGER NOT NULL DEFAULT 1");
+    }
+    this.conn.exec("UPDATE alerts SET updated_at = created_at WHERE updated_at = ''");
     const predictionColumns = this.conn.prepare("PRAGMA table_info(predictions)").all() as Array<{
       name: string;
     }>;

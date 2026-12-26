@@ -1,8 +1,5 @@
-import {
-  buildTemperatureChart,
-  temperatureChartHeight,
-  temperatureChartViewBox,
-} from "../lib/temperatureChart";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { buildTemperatureChart } from "../lib/temperatureChart";
 import { Reading } from "../types";
 
 interface TemperatureChartProps {
@@ -20,73 +17,111 @@ export default function TemperatureChart({
   critC = 32,
   compact = false,
 }: TemperatureChartProps) {
-  const chart = buildTemperatureChart(readings.slice(-50), forecastC, warnC, critC);
-  const height = compact ? 188 : temperatureChartHeight;
+  const frame = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 640, height: compact ? 220 : 280 });
+  const [hover, setHover] = useState<string | null>(null);
+
+  useEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const update = () => {
+      setSize({
+        width: Math.max(280, node.clientWidth),
+        height: compact ? 220 : 280,
+      });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [compact]);
+
+  const chart = useMemo(
+    () => buildTemperatureChart(readings, forecastC, warnC, critC, size.width, size.height),
+    [readings, forecastC, warnC, critC, size.width, size.height],
+  );
 
   return (
-    <div>
+    <div ref={frame} className="relative w-full">
       <svg
         role="img"
         aria-label={chart.ariaLabel}
-        width="100%"
-        height={height}
-        viewBox={temperatureChartViewBox}
-        preserveAspectRatio="none"
-        className="block"
+        width={chart.width}
+        height={chart.height}
+        viewBox={`0 0 ${chart.width} ${chart.height}`}
+        className="block max-w-full"
       >
-        <path d="M56 224H800M56 16H800" stroke="#e1e8e6" fill="none" vectorEffect="non-scaling-stroke" />
-        <path
-          d={`M56 ${chart.warnY}H800`}
-          stroke="#d7b27a"
-          strokeDasharray="6 5"
-          fill="none"
-          vectorEffect="non-scaling-stroke"
-        />
-        <path
-          d={`M56 ${chart.critY}H800`}
-          stroke="#c97a7a"
-          strokeWidth={1.5}
-          fill="none"
-          vectorEffect="non-scaling-stroke"
-        />
-        <text x="50" y={16} dominantBaseline="middle" textAnchor="end" fill="#5b6f72" fontSize="12">
-          {chart.yLabels.top}
-        </text>
-        <text x="50" y={chart.critY} dominantBaseline="middle" textAnchor="end" fill="#9c3b3b" fontSize="12">
-          {chart.yLabels.crit}
-        </text>
-        <text x="50" y={chart.warnY} dominantBaseline="middle" textAnchor="end" fill="#8a5a12" fontSize="12">
-          {chart.yLabels.warn}
-        </text>
-        <text x="50" y={224} dominantBaseline="middle" textAnchor="end" fill="#5b6f72" fontSize="12">
-          {chart.yLabels.bottom}
-        </text>
+        {chart.yTicks.map((tick) => (
+          <g key={`${tick.label}-${tick.y}`}>
+            <line
+              x1={46}
+              x2={chart.width - 18}
+              y1={tick.y}
+              y2={tick.y}
+              stroke={tick.value === critC ? "#e07a7a" : tick.value === warnC ? "#b0893e" : "#243238"}
+              strokeDasharray={tick.value === warnC ? "5 4" : undefined}
+            />
+            <text x={40} y={tick.y} textAnchor="end" dominantBaseline="middle" fill="#93a4a8" fontSize="11">
+              {tick.label}
+            </text>
+          </g>
+        ))}
+        {chart.xTicks.map((tick) => (
+          <text
+            key={`${tick.label}-${tick.x}`}
+            x={tick.x}
+            y={chart.height - 10}
+            textAnchor="middle"
+            fill="#93a4a8"
+            fontSize="11"
+          >
+            {tick.label}
+          </text>
+        ))}
         {chart.hasData ? (
           <>
-            <path d={chart.areaPath} fill="rgba(43, 122, 120, 0.12)" stroke="none" />
-            <path
-              d={chart.measuredPath}
-              stroke="#2b7a78"
-              strokeWidth={2.5}
-              fill="none"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
+            <path d={chart.areaPath} fill="rgba(58, 163, 154, 0.16)" />
+            <path d={chart.measuredPath} fill="none" stroke="#3aa39a" strokeWidth={2.4} />
             {chart.forecastPath ? (
-              <path
-                d={chart.forecastPath}
-                stroke="#2b7a78"
-                strokeWidth={2.5}
-                strokeDasharray="5 5"
-                fill="none"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
+              <path d={chart.forecastPath} fill="none" stroke="#3aa39a" strokeWidth={2.4} strokeDasharray="5 5" />
             ) : null}
+            {chart.forecastX !== null ? (
+              <g>
+                <line
+                  x1={chart.forecastX}
+                  x2={chart.forecastX}
+                  y1={16}
+                  y2={chart.height - 32}
+                  stroke="#3aa39a"
+                  strokeDasharray="3 4"
+                />
+                <text x={chart.forecastX} y={14} textAnchor="end" fill="#9bb0b4" fontSize="11">
+                  +15 min
+                </text>
+              </g>
+            ) : null}
+            {chart.points.map((point) => (
+              <circle
+                key={`${point.time}-${point.forecast ? "f" : "m"}`}
+                cx={point.x}
+                cy={point.y}
+                r={compact ? 3 : 4}
+                fill={point.forecast ? "#0e1418" : "#3aa39a"}
+                stroke="#3aa39a"
+                onMouseEnter={() => setHover(point.label)}
+                onMouseLeave={() => setHover(null)}
+              >
+                <title>{point.label}</title>
+              </circle>
+            ))}
           </>
         ) : null}
       </svg>
+      {hover ? (
+        <p className="pointer-events-none absolute right-3 top-3 m-0 rounded-lg bg-dc-navy px-2 py-1 text-xs text-dc-ink ring-1 ring-dc-line">
+          {hover}
+        </p>
+      ) : null}
       <p className="mt-2 mb-0 text-[13px] text-dc-muted">
         Solid line is measured temperature. Dashed line is the 15 minute forecast.
       </p>

@@ -3,6 +3,7 @@ import {
   Anomaly,
   Prediction,
   Recommendation,
+  RecommendationDecision,
   SensorReading,
   Thresholds,
   User,
@@ -68,6 +69,26 @@ export class SqliteReadingRepository implements ReadingRepository {
     return rows.map(toReading).reverse();
   }
 
+  latestSince(since: Date, nodeId?: string, limit = 500): SensorReading[] {
+    const rows = nodeId
+      ? (this.db.conn
+          .prepare(
+            "SELECT * FROM readings WHERE recorded_at >= ? AND node_id = ? ORDER BY recorded_at DESC LIMIT ?",
+          )
+          .all(since.toISOString(), nodeId, limit) as Array<Record<string, string | number>>)
+      : (this.db.conn
+          .prepare("SELECT * FROM readings WHERE recorded_at >= ? ORDER BY recorded_at DESC LIMIT ?")
+          .all(since.toISOString(), limit) as Array<Record<string, string | number>>);
+    return rows.map(toReading).reverse();
+  }
+
+  listNodeIds(): string[] {
+    const rows = this.db.conn
+      .prepare("SELECT DISTINCT node_id FROM readings ORDER BY node_id")
+      .all() as Array<{ node_id: string }>;
+    return rows.map((row) => row.node_id);
+  }
+
   count(): number {
     const row = this.db.conn.prepare("SELECT COUNT(*) AS n FROM readings").get() as { n: number };
     return Number(row.n);
@@ -98,6 +119,21 @@ export class SqlitePredictionRepository implements PredictionRepository {
     const row = this.db.conn.prepare("SELECT * FROM predictions ORDER BY id DESC LIMIT 1").get() as
       | Record<string, string | number>
       | undefined;
+    if (!row) return null;
+    return {
+      readingId: String(row.reading_id),
+      predictedTempC: Number(row.predicted_temp_c),
+      horizonMinutes: Number(row.horizon_minutes),
+      modelName: String(row.model_name),
+      durationMs: Number(row.duration_ms ?? 0),
+      createdAt: parseDate(String(row.created_at)),
+    };
+  }
+
+  forReading(readingId: string): Prediction | null {
+    const row = this.db.conn
+      .prepare("SELECT * FROM predictions WHERE reading_id = ? ORDER BY id DESC LIMIT 1")
+      .get(readingId) as Record<string, string | number> | undefined;
     if (!row) return null;
     return {
       readingId: String(row.reading_id),
@@ -171,6 +207,53 @@ export class SqliteRecommendationRepository implements RecommendationRepository 
       createdAt: parseDate(row.created_at),
     };
   }
+
+  forReading(readingId: string): Recommendation | null {
+    const row = this.db.conn
+      .prepare("SELECT * FROM recommendations WHERE reading_id = ? ORDER BY id DESC LIMIT 1")
+      .get(readingId) as Record<string, string> | undefined;
+    if (!row) return null;
+    return {
+      readingId: row.reading_id,
+      action: row.action,
+      reason: row.reason,
+      createdAt: parseDate(row.created_at),
+    };
+  }
+
+  saveDecision(decision: RecommendationDecision): void {
+    this.db.conn
+      .prepare(
+        `INSERT INTO recommendation_decisions (reading_id, node_id, decision, username, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(reading_id) DO UPDATE SET
+           node_id = excluded.node_id,
+           decision = excluded.decision,
+           username = excluded.username,
+           created_at = excluded.created_at`,
+      )
+      .run(
+        decision.readingId,
+        decision.nodeId,
+        decision.decision,
+        decision.username,
+        decision.createdAt.toISOString(),
+      );
+  }
+
+  decisionFor(readingId: string): RecommendationDecision | null {
+    const row = this.db.conn
+      .prepare("SELECT * FROM recommendation_decisions WHERE reading_id = ?")
+      .get(readingId) as Record<string, string> | undefined;
+    if (!row) return null;
+    return {
+      readingId: row.reading_id,
+      nodeId: row.node_id,
+      decision: row.decision === "declined" ? "declined" : "accepted",
+      username: row.username,
+      createdAt: parseDate(row.created_at),
+    };
+  }
 }
 
 export class SqliteAlertRepository implements AlertRepository {
@@ -179,45 +262,94 @@ export class SqliteAlertRepository implements AlertRepository {
   save(alert: Alert): void {
     this.db.conn
       .prepare(
-        `INSERT INTO alerts (alert_id, reading_id, severity, message, created_at, status)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO alerts
+         (alert_id, reading_id, node_id, kind, severity, message, created_at, updated_at, status, occurrence_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         alert.alertId,
         alert.readingId,
+        alert.nodeId,
+        alert.kind,
         alert.severity,
         alert.message,
         alert.createdAt.toISOString(),
+        alert.updatedAt.toISOString(),
         alert.status,
+        alert.count,
       );
   }
 
   latest(limit = 50): Alert[] {
     const rows = this.db.conn
-      .prepare("SELECT * FROM alerts ORDER BY created_at DESC LIMIT ?")
-      .all(limit) as Array<Record<string, string>>;
+      .prepare(
+        `SELECT * FROM alerts
+         ORDER BY CASE WHEN status = 'resolved' THEN 1 ELSE 0 END, updated_at DESC, created_at DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<Record<string, string | number>>;
     return rows.map((row) => this.toAlert(row));
   }
 
   get(alertId: string): Alert | null {
     const row = this.db.conn.prepare("SELECT * FROM alerts WHERE alert_id = ?").get(alertId) as
-      | Record<string, string>
+      | Record<string, string | number>
       | undefined;
     return row ? this.toAlert(row) : null;
   }
 
   update(alert: Alert): void {
-    this.db.conn.prepare("UPDATE alerts SET status = ? WHERE alert_id = ?").run(alert.status, alert.alertId);
+    this.db.conn
+      .prepare(
+        `UPDATE alerts SET
+           reading_id = ?, node_id = ?, kind = ?, severity = ?, message = ?,
+           updated_at = ?, status = ?, occurrence_count = ?
+         WHERE alert_id = ?`,
+      )
+      .run(
+        alert.readingId,
+        alert.nodeId,
+        alert.kind,
+        alert.severity,
+        alert.message,
+        alert.updatedAt.toISOString(),
+        alert.status,
+        alert.count,
+        alert.alertId,
+      );
   }
 
-  private toAlert(row: Record<string, string>): Alert {
+  findOpen(nodeId: string, kind: string): Alert | null {
+    const row = this.db.conn
+      .prepare(
+        `SELECT * FROM alerts
+         WHERE node_id = ? AND kind = ? AND status != 'resolved'
+         ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(nodeId, kind) as Record<string, string | number> | undefined;
+    return row ? this.toAlert(row) : null;
+  }
+
+  openForNode(nodeId: string): Alert[] {
+    const rows = this.db.conn
+      .prepare("SELECT * FROM alerts WHERE node_id = ? AND status != 'resolved'")
+      .all(nodeId) as Array<Record<string, string | number>>;
+    return rows.map((row) => this.toAlert(row));
+  }
+
+  private toAlert(row: Record<string, string | number>): Alert {
+    const createdAt = parseDate(String(row.created_at));
     return {
-      alertId: row.alert_id,
-      readingId: row.reading_id,
-      severity: row.severity,
-      message: row.message,
-      createdAt: parseDate(row.created_at),
-      status: row.status ?? "raised",
+      alertId: String(row.alert_id),
+      readingId: String(row.reading_id),
+      nodeId: String(row.node_id ?? ""),
+      kind: String(row.kind ?? "temperature"),
+      severity: String(row.severity),
+      message: String(row.message),
+      createdAt,
+      updatedAt: row.updated_at ? parseDate(String(row.updated_at)) : createdAt,
+      status: String(row.status ?? "raised"),
+      count: Number(row.occurrence_count ?? 1),
     };
   }
 }

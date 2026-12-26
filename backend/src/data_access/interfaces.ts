@@ -3,6 +3,7 @@ import {
   Anomaly,
   Prediction,
   Recommendation,
+  RecommendationDecision,
   SensorReading,
   Thresholds,
   User,
@@ -12,12 +13,15 @@ export interface ReadingRepository {
   save(reading: SensorReading): boolean;
   latest(limit?: number): SensorReading[];
   latestForNode(nodeId: string, limit?: number): SensorReading[];
+  latestSince(since: Date, nodeId?: string, limit?: number): SensorReading[];
+  listNodeIds(): string[];
   count(): number;
 }
 
 export interface PredictionRepository {
   save(prediction: Prediction): void;
   latest(): Prediction | null;
+  forReading(readingId: string): Prediction | null;
 }
 
 export interface AnomalyRepository {
@@ -28,6 +32,9 @@ export interface AnomalyRepository {
 export interface RecommendationRepository {
   save(recommendation: Recommendation): void;
   latest(): Recommendation | null;
+  forReading(readingId: string): Recommendation | null;
+  saveDecision(decision: RecommendationDecision): void;
+  decisionFor(readingId: string): RecommendationDecision | null;
 }
 
 export interface AlertRepository {
@@ -35,6 +42,8 @@ export interface AlertRepository {
   latest(limit?: number): Alert[];
   get(alertId: string): Alert | null;
   update(alert: Alert): void;
+  findOpen(nodeId: string, kind: string): Alert | null;
+  openForNode(nodeId: string): Alert[];
 }
 
 export interface ThresholdRepository {

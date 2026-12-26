@@ -7,7 +7,7 @@ test("health is public and protected routes need a token", async () => {
   try {
     const health = await fetch(`${baseUrl}/health`);
     assert.equal(health.status, 200);
-    assert.equal(((await health.json()) as { version: string }).version, "0.5.0");
+    assert.equal(((await health.json()) as { version: string }).version, "0.6.0");
     for (const path of ["/readings", "/alerts", "/reports", "/thresholds"]) {
       assert.equal((await fetch(`${baseUrl}${path}`)).status, 401);
     }
@@ -107,6 +107,82 @@ test("normal reading, duplicate, spike, and report pipeline", async () => {
     assert.ok(reportBody.summary);
     assert.ok(reportBody.charts.includes("temperature"));
     assert.equal(reportBody.body.reading_count, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("readings can be filtered by node and grouped alerts auto-resolve", async () => {
+  const { server, baseUrl, token } = await startTestServer();
+  try {
+    await fetch(`${baseUrl}/readings`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ ...sampleReading("mix-a", 24), node_id: "edge-1" }),
+    });
+    await fetch(`${baseUrl}/readings`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ ...sampleReading("mix-b", 24.4), node_id: "dashboard-sim" }),
+    });
+    const filtered = await fetch(`${baseUrl}/readings?node_id=edge-1`, { headers: authHeaders(token) });
+    const filteredBody = (await filtered.json()) as {
+      selected_node_id: string;
+      readings: Array<{ node_id: string }>;
+      nodes: Array<{ node_id: string }>;
+    };
+    assert.equal(filteredBody.selected_node_id, "edge-1");
+    assert.ok(filteredBody.readings.every((item) => item.node_id === "edge-1"));
+    assert.equal(filteredBody.nodes.length, 2);
+
+    await fetch(`${baseUrl}/readings`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(sampleReading("hot-a", 33.5)),
+    });
+    await fetch(`${baseUrl}/readings`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(sampleReading("hot-b", 33.6)),
+    });
+    const alerts = await fetch(`${baseUrl}/alerts?node_id=edge-1`, { headers: authHeaders(token) });
+    const alertBody = (await alerts.json()) as { alerts: Array<{ count: number; status: string }> };
+    const open = alertBody.alerts.filter((item) => item.status !== "resolved");
+    assert.equal(open.length, 1);
+    assert.equal(open[0].count, 2);
+
+    for (let index = 0; index < 20; index += 1) {
+      await fetch(`${baseUrl}/readings`, {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify(sampleReading(`cool-${index}`, 24.1)),
+      });
+    }
+    const after = await fetch(`${baseUrl}/alerts?node_id=edge-1`, { headers: authHeaders(token) });
+    const afterBody = (await after.json()) as { alerts: Array<{ status: string; node_id: string }> };
+    assert.equal(afterBody.alerts.filter((item) => item.node_id === "edge-1" && item.status !== "resolved").length, 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("admin can accept a cooling recommendation", async () => {
+  const { server, baseUrl, token } = await startTestServer();
+  try {
+    await fetch(`${baseUrl}/readings`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(sampleReading("rec-1", 33.5)),
+    });
+    const decided = await fetch(`${baseUrl}/recommendations/decision`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify({ reading_id: "rec-1", node_id: "edge-1", decision: "accepted" }),
+    });
+    assert.equal(decided.status, 200);
+    const readings = await fetch(`${baseUrl}/readings?node_id=edge-1`, { headers: authHeaders(token) });
+    const body = (await readings.json()) as { latest_recommendation: { decision: string } };
+    assert.equal(body.latest_recommendation.decision, "accepted");
   } finally {
     server.close();
   }

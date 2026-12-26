@@ -13,8 +13,18 @@ export interface Reading {
   recorded_at: string;
 }
 
+export interface NodeSummary {
+  node_id: string;
+  temperature_c: number | null;
+  humidity_pct: number | null;
+  recorded_at: string | null;
+  status: "ok" | "warning" | "critical";
+}
+
 export interface ReadingsResponse {
   count: number;
+  selected_node_id: string | null;
+  nodes: NodeSummary[];
   readings: Reading[];
   latest_prediction: {
     predicted_temp_c: number;
@@ -22,16 +32,30 @@ export interface ReadingsResponse {
     horizon_minutes: number;
     duration_ms?: number;
   } | null;
-  latest_recommendation: { action: string; reason: string } | null;
+  latest_recommendation: {
+    reading_id: string;
+    action: string;
+    reason: string;
+    decision: "accepted" | "declined" | null;
+  } | null;
 }
 
 export interface AlertItem {
   alert_id: string;
   reading_id: string;
+  node_id?: string;
+  kind?: string;
   severity: string;
   message: string;
   status?: string;
+  count?: number;
   created_at: string;
+  updated_at?: string;
+}
+
+export interface AlertsResponse {
+  open_count: number;
+  alerts: AlertItem[];
 }
 
 export interface ReportResponse {
@@ -51,3 +75,5 @@ export interface Thresholds {
   temp_crit_c: number;
   humidity_warn_pct: number;
 }
+
+export type ChartRange = "15m" | "1h" | "6h";

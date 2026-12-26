@@ -16,6 +16,32 @@ function readingPayload(item: SensorReading) {
   };
 }
 
+function alertPayload(item: {
+  alertId: string;
+  readingId: string;
+  nodeId: string;
+  kind: string;
+  severity: string;
+  message: string;
+  status: string;
+  count: number;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    alert_id: item.alertId,
+    reading_id: item.readingId,
+    node_id: item.nodeId,
+    kind: item.kind,
+    severity: item.severity,
+    message: item.message,
+    status: item.status,
+    count: item.count,
+    created_at: item.createdAt.toISOString(),
+    updated_at: item.updatedAt.toISOString(),
+  };
+}
+
 export function createApp(app: Express, container: Container): void {
   app.use((req, _res, next) => {
     (req as AuthedRequest).container = container;
@@ -61,14 +87,7 @@ export function createApp(app: Express, container: Container): void {
         recommendation: result.recommendation
           ? { action: result.recommendation.action, reason: result.recommendation.reason }
           : null,
-        alert: result.alert
-          ? {
-              alert_id: result.alert.alertId,
-              severity: result.alert.severity,
-              message: result.alert.message,
-              status: result.alert.status,
-            }
-          : null,
+        alert: result.alert ? alertPayload(result.alert) : null,
       });
     } catch (error) {
       res.status(400).json({ detail: error instanceof Error ? error.message : "invalid reading" });
@@ -76,24 +95,64 @@ export function createApp(app: Express, container: Container): void {
   });
 
   app.get("/readings", (req: AuthedRequest, res: Response) => {
-    const limit = Number(req.query.limit ?? 50);
-    const prediction = container.prediction.latest();
-    const recommendation = container.recommendation.latest();
-    res.json({
-      count: container.monitoring.count(),
-      readings: container.monitoring.recent(Number.isFinite(limit) && limit > 0 ? limit : 50).map(readingPayload),
-      latest_prediction: prediction
-        ? {
-            predicted_temp_c: prediction.predictedTempC,
-            model_name: prediction.modelName,
-            horizon_minutes: prediction.horizonMinutes,
-            duration_ms: prediction.durationMs,
-          }
-        : null,
-      latest_recommendation: recommendation
-        ? { action: recommendation.action, reason: recommendation.reason }
-        : null,
-    });
+    try {
+      const requestedLimit = Number(req.query.limit ?? 50);
+      const hours = req.query.hours === undefined ? null : parseHours(req.query.hours);
+      const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : hours ? 3000 : 50;
+      const nodeIds = container.monitoring.listNodeIds();
+      const requestedNode = typeof req.query.node_id === "string" ? req.query.node_id.trim() : "";
+      const selectedNode = requestedNode || container.monitoring.latestNodeId() || nodeIds[0] || "";
+      const readings = hours
+        ? container.monitoring.recentSince(hours, selectedNode || undefined, Math.max(limit, 3000))
+        : container.monitoring.recent(limit, selectedNode || undefined);
+      const latest = readings[readings.length - 1];
+      const prediction = latest ? container.prediction.forReading(latest.readingId) : null;
+      const recommendation = latest ? container.recommendation.forReading(latest.readingId) : null;
+      const decision = recommendation ? container.recommendation.decisionFor(recommendation.readingId) : null;
+      const limits = container.thresholds.get();
+      res.json({
+        count: readings.length,
+        selected_node_id: selectedNode || null,
+        nodes: nodeIds.map((nodeId) => {
+          const nodeLatest = container.monitoring.recent(1, nodeId)[0];
+          const temp = nodeLatest?.temperatureC;
+          const status =
+            temp === undefined
+              ? "ok"
+              : temp >= limits.tempCritC
+                ? "critical"
+                : temp >= limits.tempWarnC
+                  ? "warning"
+                  : "ok";
+          return {
+            node_id: nodeId,
+            temperature_c: nodeLatest?.temperatureC ?? null,
+            humidity_pct: nodeLatest?.humidityPct ?? null,
+            recorded_at: nodeLatest?.recordedAt.toISOString() ?? null,
+            status,
+          };
+        }),
+        readings: readings.map(readingPayload),
+        latest_prediction: prediction
+          ? {
+              predicted_temp_c: prediction.predictedTempC,
+              model_name: prediction.modelName,
+              horizon_minutes: prediction.horizonMinutes,
+              duration_ms: prediction.durationMs,
+            }
+          : null,
+        latest_recommendation: recommendation
+          ? {
+              reading_id: recommendation.readingId,
+              action: recommendation.action,
+              reason: recommendation.reason,
+              decision: decision?.decision ?? null,
+            }
+          : null,
+      });
+    } catch (error) {
+      res.status(400).json({ detail: error instanceof Error ? error.message : "invalid readings request" });
+    }
   });
 
   app.get("/thresholds", (_req: AuthedRequest, res: Response) => {
@@ -142,29 +201,20 @@ export function createApp(app: Express, container: Container): void {
 
   app.get("/alerts", (req: AuthedRequest, res: Response) => {
     const limit = Number(req.query.limit ?? 50);
+    const nodeId = typeof req.query.node_id === "string" ? req.query.node_id.trim() : "";
+    const alerts = container.alerts
+      .recent(Number.isFinite(limit) && limit > 0 ? limit : 50)
+      .filter((item) => !nodeId || item.nodeId === nodeId);
     res.json({
-      alerts: container.alerts.recent(Number.isFinite(limit) && limit > 0 ? limit : 50).map((item) => ({
-        alert_id: item.alertId,
-        reading_id: item.readingId,
-        severity: item.severity,
-        message: item.message,
-        status: item.status,
-        created_at: item.createdAt.toISOString(),
-      })),
+      open_count: container.alerts.openCount(),
+      alerts: alerts.map(alertPayload),
     });
   });
 
   app.post("/alerts/:alertId/acknowledge", (req: AuthedRequest, res: Response) => {
     try {
       const alert = container.alerts.acknowledge(req.params.alertId);
-      res.json({
-        alert_id: alert.alertId,
-        reading_id: alert.readingId,
-        severity: alert.severity,
-        message: alert.message,
-        status: alert.status,
-        created_at: alert.createdAt.toISOString(),
-      });
+      res.json(alertPayload(alert));
     } catch (error) {
       const message = error instanceof Error ? error.message : "alert error";
       res.status(message === req.params.alertId ? 404 : 409).json({ detail: message });
@@ -174,17 +224,39 @@ export function createApp(app: Express, container: Container): void {
   app.post("/alerts/:alertId/resolve", (req: AuthedRequest, res: Response) => {
     try {
       const alert = container.alerts.resolve(req.params.alertId);
-      res.json({
-        alert_id: alert.alertId,
-        reading_id: alert.readingId,
-        severity: alert.severity,
-        message: alert.message,
-        status: alert.status,
-        created_at: alert.createdAt.toISOString(),
-      });
+      res.json(alertPayload(alert));
     } catch (error) {
       const message = error instanceof Error ? error.message : "alert error";
       res.status(message === req.params.alertId ? 404 : 409).json({ detail: message });
+    }
+  });
+
+  app.post("/recommendations/decision", requireAdmin, (req: AuthedRequest, res: Response) => {
+    try {
+      const readingId = String(req.body.reading_id ?? "");
+      const nodeId = String(req.body.node_id ?? "");
+      const decision = String(req.body.decision ?? "");
+      if (!readingId || !nodeId) throw new Error("reading_id and node_id are required");
+      if (decision !== "accepted" && decision !== "declined") {
+        throw new Error("decision must be accepted or declined");
+      }
+      const command = container.recommendationDecisionCommand(
+        readingId,
+        nodeId,
+        decision,
+        req.user?.sub ?? "admin",
+      );
+      container.commands.run(command, `recommendation-${decision}`);
+      res.json({
+        reading_id: command.result?.readingId,
+        node_id: command.result?.nodeId,
+        decision: command.result?.decision,
+        username: command.result?.username,
+        decided_at: command.result?.createdAt.toISOString(),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "invalid recommendation decision";
+      res.status(message === "recommendation not found" ? 404 : 400).json({ detail: message });
     }
   });
 

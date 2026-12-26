@@ -29,6 +29,14 @@ export class CachingReadingRepository implements ReadingRepository {
     return this.read(`node:${nodeId}:${limit}`, () => this.inner.latestForNode(nodeId, limit));
   }
 
+  latestSince(since: Date, nodeId?: string, limit = 500): SensorReading[] {
+    return this.inner.latestSince(since, nodeId, limit);
+  }
+
+  listNodeIds(): string[] {
+    return this.inner.listNodeIds();
+  }
+
   count(): number {
     return this.inner.count();
   }

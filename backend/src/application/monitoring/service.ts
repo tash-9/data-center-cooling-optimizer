@@ -9,12 +9,26 @@ export class MonitoringService {
     return this.readings.save(reading);
   }
 
-  recent(limit = 50): SensorReading[] {
-    return this.readings.latest(limit);
+  recent(limit = 50, nodeId?: string): SensorReading[] {
+    return nodeId ? this.readings.latestForNode(nodeId, limit) : this.readings.latest(limit);
+  }
+
+  recentSince(hours: number, nodeId?: string, limit = 3000): SensorReading[] {
+    const since = new Date(Date.now() - hours * 3600_000);
+    return this.readings.latestSince(since, nodeId, limit);
   }
 
   temperatures(nodeId: string, limit = 30): number[] {
     return this.readings.latestForNode(nodeId, limit).map((item) => item.temperatureC);
+  }
+
+  listNodeIds(): string[] {
+    return this.readings.listNodeIds();
+  }
+
+  latestNodeId(): string | null {
+    const latest = this.readings.latest(1)[0];
+    return latest?.nodeId ?? null;
   }
 
   count(): number {
