@@ -49,14 +49,14 @@ export class AlertService {
     return raised.find((alert) => alert.severity === "critical") ?? raised.at(-1) ?? null;
   }
 
-  recent(limit = 50): Alert[] {
-    return this.repository.latest(limit);
+  recent(limit = 50, nodeId?: string): Alert[] {
+    return this.repository.latest(limit, nodeId);
   }
 
   reconcileLegacy(isNormal: (nodeId: string) => boolean): void {
     for (const alert of this.repository.latest(5000)) {
       const nodeId = alert.nodeId || nodeIdFromMessage(alert.message);
-      const kind = kindFromMessage(alert.message, alert.kind);
+      const kind = alert.kind ? alert.kind : kindFromMessage(alert.message, alert.kind);
       if (nodeId !== alert.nodeId || kind !== alert.kind) {
         this.repository.update({ ...alert, nodeId, kind });
       }
@@ -85,20 +85,20 @@ export class AlertService {
     }
   }
 
-  openCount(): number {
-    return this.repository.latest(200).filter((alert) => alert.status !== "resolved").length;
+  openCount(nodeId?: string): number {
+    return this.repository.openCount(nodeId);
   }
 
   get(alertId: string): Alert | null {
     return this.repository.get(alertId);
   }
 
-  acknowledge(alertId: string): Alert {
-    return this.transition(alertId, "acknowledge");
+  acknowledge(alertId: string, username = ""): Alert {
+    return this.transition(alertId, "acknowledge", username);
   }
 
-  resolve(alertId: string): Alert {
-    return this.transition(alertId, "resolve");
+  resolve(alertId: string, username = ""): Alert {
+    return this.transition(alertId, "resolve", username);
   }
 
   private raiseOrUpdate(reading: SensorReading, anomaly: Anomaly, kind: string): Alert {
@@ -148,12 +148,18 @@ export class AlertService {
     this.repository.update({ ...alert, status: "resolved", updatedAt: new Date() });
   }
 
-  private transition(alertId: string, action: "acknowledge" | "resolve"): Alert {
+  private transition(alertId: string, action: "acknowledge" | "resolve", username: string): Alert {
     const alert = this.repository.get(alertId);
     if (!alert) throw new Error(alertId);
     const state = stateFor(alert.status);
     const next = action === "acknowledge" ? state.acknowledge() : state.resolve();
-    const updated = { ...alert, status: next.name, updatedAt: new Date() };
+    const updated = {
+      ...alert,
+      status: next.name,
+      updatedAt: new Date(),
+      acknowledgedBy: action === "acknowledge" ? username : alert.acknowledgedBy,
+      resolvedBy: action === "resolve" ? username : alert.resolvedBy,
+    };
     this.repository.update(updated);
     return updated;
   }
@@ -165,7 +171,8 @@ function nodeIdFromMessage(message: string): string {
 }
 
 function kindFromMessage(message: string, fallback: string): string {
-  if (/humidity/i.test(message)) return "humidity";
-  if (/temperature|forecast/i.test(message)) return "temperature";
+  const withoutNode = message.replace(/\(node [^,]+,/i, "(");
+  if (/humidity/i.test(withoutNode)) return "humidity";
+  if (/temperature|forecast/i.test(withoutNode)) return "temperature";
   return fallback || "temperature";
 }
