@@ -132,6 +132,8 @@ services:
       MQTT_PASSWORD: ${MQTT_EDGE_PASSWORD}
       INTERVAL_SECONDS: "10"
       EDGE_DB: /data/edge_buffer.db
+      EDGE_CRIT_C: ${EDGE_CRIT_C:-32}
+      EDGE_CLEAR_C: ${EDGE_CLEAR_C:-30}
     volumes:
       - edge-data:/data
     depends_on:

@@ -10,6 +10,8 @@ import { FakeMqttClient, FakePublisher, MqttConnectionManager, MqttLibraryAdapte
 import { LoggingPublisher, RetryingPublisher } from "../src/publisherDecorators";
 import { RoomSimulator } from "../src/simulator";
 import { SensorPayload } from "../src/buffer/readingBuffer";
+import { LocalAlarm } from "../src/localAlarm";
+import { validateReading } from "../src/validateReading";
 
 function reading(id: string): SensorPayload {
   return {
@@ -81,4 +83,88 @@ test("simulator ids are unique", () => {
   const simulator = new RoomSimulator("edge-1");
   const ids = new Set(Array.from({ length: 5 }, () => simulator.nextReading().reading_id));
   assert.equal(ids.size, 5);
+});
+
+test("impossible readings are rejected before buffering", async () => {
+  const buffer = new InMemoryBuffer();
+  const publisher = new FakePublisher();
+  const logs: string[] = [];
+  const service = new EdgeService(
+    buffer,
+    publisher,
+    "datacenter/room1/readings",
+    new LocalAlarm({ critC: 32, clearC: 30 }, (message) => logs.push(message)),
+    (message) => logs.push(message),
+  );
+  const invalid = { ...reading("bad-1"), humidity_pct: 140 };
+  assert.equal(validateReading(invalid), "humidity_pct is out of range");
+  assert.equal(await service.handleReading(invalid), false);
+  assert.equal(buffer.pendingCount(), 0);
+  assert.equal(publisher.published.length, 0);
+  assert.equal(service.lastRejectReason, "humidity_pct is out of range");
+  assert.deepEqual(logs, ["rejected bad-1: humidity_pct is out of range"]);
+});
+
+test("local alarm starts at 32 C and clears only below 30 C", () => {
+  const logs: string[] = [];
+  const alarm = new LocalAlarm({ critC: 32, clearC: 30 }, (message) => logs.push(message));
+  alarm.observe(31.9);
+  assert.equal(alarm.active, false);
+  alarm.observe(32);
+  assert.equal(alarm.active, true);
+  alarm.observe(33.5);
+  alarm.observe(30);
+  assert.equal(alarm.active, true);
+  alarm.observe(29.9);
+  assert.equal(alarm.active, false);
+  assert.equal(logs.length, 2);
+  assert.match(logs[0], /local alarm started/);
+  assert.match(logs[1], /local alarm cleared/);
+});
+
+test("invalid readings cannot start or clear the alarm", async () => {
+  const logs: string[] = [];
+  const alarm = new LocalAlarm({ critC: 32, clearC: 30 }, (message) => logs.push(message));
+  const service = new EdgeService(
+    new InMemoryBuffer(),
+    new FakePublisher(),
+    "datacenter/room1/readings",
+    alarm,
+    (message) => logs.push(message),
+  );
+
+  await service.handleReading({ ...reading("ok-1"), temperature_c: 24 });
+  assert.equal(alarm.active, false);
+
+  await service.handleReading({ ...reading("bad-hot"), temperature_c: 40, humidity_pct: 140 });
+  assert.equal(alarm.active, false);
+  assert.equal(service.lastRejectReason, "humidity_pct is out of range");
+
+  await service.handleReading({ ...reading("hot-1"), temperature_c: 32.4 });
+  assert.equal(alarm.active, true);
+
+  await service.handleReading({ ...reading("bad-cool"), temperature_c: 20, humidity_pct: -5 });
+  assert.equal(alarm.active, true);
+  assert.equal(service.lastRejectReason, "humidity_pct is out of range");
+
+  await service.handleReading({ ...reading("cool-1"), temperature_c: 29.5 });
+  assert.equal(alarm.active, false);
+  assert.equal(logs.filter((line) => line.startsWith("local alarm")).length, 2);
+});
+
+test("alarm runs before publish and logs only transitions", async () => {
+  const order: string[] = [];
+  const alarm = new LocalAlarm({ critC: 32, clearC: 30 }, (message) => order.push(message));
+  const publisher = new FakePublisher();
+  const originalPublish = publisher.publish.bind(publisher);
+  publisher.publish = async (topic, payload) => {
+    order.push(`publish:${payload.reading_id}`);
+    return originalPublish(topic, payload);
+  };
+  const service = new EdgeService(new InMemoryBuffer(), publisher, "datacenter/room1/readings", alarm);
+  await service.handleReading({ ...reading("seq-1"), temperature_c: 32.2 });
+  await service.handleReading({ ...reading("seq-2"), temperature_c: 32.4 });
+  assert.equal(order[0].startsWith("local alarm started"), true);
+  assert.equal(order[1], "publish:seq-1");
+  assert.equal(order[2], "publish:seq-2");
 });

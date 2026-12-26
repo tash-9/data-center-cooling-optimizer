@@ -1,17 +1,30 @@
 import { ReadingBuffer, SensorPayload } from "./buffer/readingBuffer";
 import { ConnectionState, OnlineState } from "./connectionStates";
+import { LocalAlarm } from "./localAlarm";
 import { Publisher } from "./mqttClient";
+import { validateReading } from "./validateReading";
+
+export type EdgeLogger = (message: string) => void;
 
 export class EdgeService {
   state: ConnectionState = new OnlineState();
+  lastRejectReason: string | null = null;
 
   constructor(
     readonly buffer: ReadingBuffer,
     readonly publisher: Publisher,
     readonly topic: string,
+    readonly alarm: LocalAlarm = new LocalAlarm({ critC: 32, clearC: 30 }),
+    private readonly log: EdgeLogger = console.log,
   ) {}
 
   async handleReading(reading: SensorPayload): Promise<boolean> {
+    this.lastRejectReason = validateReading(reading);
+    if (this.lastRejectReason) {
+      this.log(`rejected ${reading.reading_id ?? "unknown"}: ${this.lastRejectReason}`);
+      return false;
+    }
+    this.alarm.observe(reading.temperature_c);
     this.buffer.save(reading);
     return this.trySend(reading);
   }
