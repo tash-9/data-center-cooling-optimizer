@@ -2,35 +2,41 @@
 
 Simulated edge–cloud system. An edge node collects temperature, humidity, and workload, stores each reading in a local SQLite buffer, and publishes it by MQTT. The cloud backend predicts room temperature, detects abnormal readings, suggests a cooling action, raises alerts, and shows the result on a web dashboard. It is a simulation and does not control real equipment.
 
-The backend, edge node, and dashboard are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system.
+The backend, edge node, dashboard, gateway, and notification service are written in TypeScript. Temperature prediction uses Python and scikit-learn, because that library is the ML stack for this system.
 
 ## Layout
 
 ```
 data-center-monitoring/
-  backend/     Express API and TypeScript client for the Python ML worker
-  edge/        simulator, local buffer, MQTT publisher
-  ml/          scikit-learn predictors, Factory Method creators, and the Python worker
-  dashboard/   React dashboard
-  infra/       Mosquitto config
+  gateway/                 JWT check, rate limit, and proxy
+  backend/                 Express core API and TypeScript prediction client
+  services/prediction/     FastAPI wrapper around the sklearn models
+  services/notification/   MQTT alert consumer with its own SQLite file
+  edge/                    simulator, local buffer, MQTT publisher
+  ml/                      scikit-learn predictors, Factory Method creators, and the Python worker
+  dashboard/               React dashboard
+  infra/                   Mosquitto config
+  docs/                    Week 6 decision records
 ```
 
-The backend is a modular monolith. Dependencies point downward only: presentation → application → data access. Concrete classes are wired once in `backend/src/composition/container.ts`.
+The core backend is a modular monolith. Dependencies point downward only: presentation → application → data access. Concrete classes are wired once in `backend/src/composition/container.ts`.
 
 ## Design
 
 | Concern | How it is applied |
 |---|---|
-| Availability | The edge stores every reading locally before publish, then replays the buffer after reconnect |
-| Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The buffer is marked sent only after the broker acknowledges publish |
-| Security | Every route except login and health needs a token. Passwords are stored hashed. Only an admin can change thresholds |
-| Scalability | Login state is in the token. Storage is behind repository interfaces, so the API stays stateless |
+| Availability | The edge stores every reading locally before publish, then replays the buffer after reconnect. A failed forecast falls back to the last reading |
+| Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The buffer is marked sent only after the broker acknowledges publish. Notification ignores a repeated `alert_id` |
+| Security | The gateway and the core both require a token except login and health. Passwords are stored hashed. Only an admin can change thresholds |
+| Scalability | Login state is in the token. Storage is behind repository interfaces. Prediction runs as its own process |
 | Dependency inversion | `EdgeService` depends on `ReadingBuffer`, not on SQLite |
 | Open/closed | A new temperature model is a new class behind `TemperaturePredictor`. The prediction service is not edited |
 | Single responsibility | Alert checking, wording, storage, and notification are separate classes. `AlertService` only coordinates them |
 | Singleton | One shared MQTT connection is used for live publish and buffer replay |
 | Factory Method | `PredictionService.createPredictor()` creates the active model. `PREDICTION_MODEL` selects it |
 | Builder | `ReportBuilder` assembles a report step by step and refuses an incomplete report |
+| Circuit breaker | Three failures open the prediction breaker. After 10 seconds one trial call is allowed |
+| Event-driven alerts | A saved alert is published to `datacenter/events/alert/raised`. Notification reacts without editing `AlertService` |
 
 ## Run locally
 
@@ -75,7 +81,17 @@ $env:MQTT_HOST = "localhost"
 npm start
 ```
 
-Set `MQTT_ENABLED=true` on the backend so it consumes that topic.
+Set `MQTT_ENABLED=true` on the backend so it consumes that topic. Set `MQTT_EVENTS_ENABLED=true` so raised alerts are published for the notification service.
+
+To run the extracted prediction service locally:
+
+```powershell
+cd data-center-monitoring
+$env:PYTHONPATH = (Get-Location).Path
+.\.venv\Scripts\python.exe -m uvicorn services.prediction.app:app --host 127.0.0.1 --port 8001
+```
+
+Then start the backend with `$env:PREDICTION_URL = "http://127.0.0.1:8001"`.
 
 ## Tests
 
@@ -86,9 +102,15 @@ npm test
 cd ..\edge
 npm test
 
-cd ..
+cd ..\gateway
+npm test
+
+cd ..\services\notification
+npm test
+
+cd ..\..
 $env:PYTHONPATH = (Get-Location).Path
-.\.venv\Scripts\python.exe -m pytest ml\tests
+.\.venv\Scripts\python.exe -m pytest ml\tests services\prediction\tests
 ```
 
 ## Docker Compose
@@ -96,3 +118,5 @@ $env:PYTHONPATH = (Get-Location).Path
 ```powershell
 docker compose up --build
 ```
+
+Compose publishes the dashboard on port 5173 and the gateway on port 8000. The core API, prediction service, and notification service stay on the internal network.

@@ -5,6 +5,7 @@ services:
       - "1883:1883"
     volumes:
       - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - mosquitto-data:/mosquitto/data
     healthcheck:
       test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-p", "1883", "-t", "healthcheck/ping", "-m", "ok"]
       interval: 5s
@@ -12,21 +13,38 @@ services:
       retries: 10
       start_period: 3s
 
+  prediction:
+    build:
+      context: .
+      dockerfile: services/prediction/Dockerfile
+    environment:
+      PREDICTION_MODEL: linear
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000"
     environment:
       STORAGE: sqlite
       SQLITE_PATH: /data/cooling.db
       PREDICTION_MODEL: linear
-      PYTHON_BIN: python3
+      PREDICTION_URL: http://prediction:8001
       MQTT_ENABLED: "true"
+      MQTT_EVENTS_ENABLED: "true"
       MQTT_HOST: mosquitto
       MQTT_PORT: "1883"
       MQTT_TOPIC: datacenter/room1/readings
+      MQTT_ALERT_TOPIC: datacenter/events/alert/raised
       TOKEN_SECRET: compose-secret
       HOST: "0.0.0.0"
       PORT: "8000"
@@ -35,6 +53,44 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
+      prediction:
+        condition: service_healthy
+
+  notification:
+    build:
+      context: ./services/notification
+      dockerfile: Dockerfile
+    expose:
+      - "8003"
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_ALERT_TOPIC: datacenter/events/alert/raised
+      SQLITE_PATH: /data/notifications.db
+      HOST: "0.0.0.0"
+      PORT: "8003"
+    volumes:
+      - notification-data:/data
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      CORE_URL: http://backend:8000
+      NOTIFICATION_URL: http://notification:8003
+      TOKEN_SECRET: compose-secret
+      RATE_LIMIT: "100"
+      HOST: "0.0.0.0"
+      PORT: "8000"
+    depends_on:
+      - backend
+      - notification
 
   edge:
     build: ./edge
@@ -58,8 +114,10 @@ services:
     ports:
       - "5173:80"
     depends_on:
-      - backend
+      - gateway
 
 volumes:
   backend-data:
   edge-data:
+  notification-data:
+  mosquitto-data:
