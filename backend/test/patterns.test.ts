@@ -146,8 +146,8 @@ test("threshold and model strategies are interchangeable", () => {
     durationMs: 1,
     createdAt: new Date(),
   };
-  assert.equal(new ThresholdAnomalyDetector().detect(reading, prediction, limits)?.severity, "critical");
-  assert.equal(new ModelAnomalyDetector().detect(reading, prediction, limits)?.severity, "critical");
+  assert.equal(new ThresholdAnomalyDetector().detect(reading, prediction, limits)[0]?.severity, "critical");
+  assert.equal(new ModelAnomalyDetector().detect(reading, prediction, limits)[0]?.severity, "critical");
   assert.ok(detectorFromConfig("model") instanceof ModelAnomalyDetector);
 });
 

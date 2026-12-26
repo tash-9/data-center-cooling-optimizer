@@ -7,6 +7,7 @@ import { AlertPublisher } from "./observers";
 import { stateFor } from "./states";
 
 const RESOLVE_AFTER_NORMAL = 3;
+const TRACKED_KINDS = ["temperature", "humidity"] as const;
 
 export class AlertService {
   private readonly normalStreak = new Map<string, number>();
@@ -18,53 +19,34 @@ export class AlertService {
     private readonly publisher: AlertPublisher,
   ) {}
 
-  handle(reading: SensorReading, anomaly: Anomaly | null): Alert | null {
-    if (!this.checker.needsAlert(anomaly) || anomaly === null) {
-      const streak = (this.normalStreak.get(reading.nodeId) ?? 0) + 1;
-      this.normalStreak.set(reading.nodeId, streak);
-      if (streak >= RESOLVE_AFTER_NORMAL) this.resolveOpenForNode(reading.nodeId);
-      return null;
+  handle(reading: SensorReading, anomaly: Anomaly | Anomaly[] | null): Alert | null {
+    const incoming = Array.isArray(anomaly) ? anomaly : anomaly ? [anomaly] : [];
+    const byKind = new Map<string, Anomaly>();
+    for (const item of incoming) {
+      if (!this.checker.needsAlert(item)) continue;
+      byKind.set(alertKindFamily(item.kind), item);
     }
 
-    this.normalStreak.set(reading.nodeId, 0);
-    const kind = alertKindFamily(anomaly.kind);
-    for (const open of this.repository.openForNode(reading.nodeId)) {
-      if (open.kind !== kind) this.systemResolve(open);
+    const kinds = new Set<string>([...TRACKED_KINDS, ...byKind.keys()]);
+    const raised: Alert[] = [];
+    for (const kind of kinds) {
+      const current = byKind.get(kind) ?? null;
+      const key = `${reading.nodeId}::${kind}`;
+      if (!current) {
+        const streak = (this.normalStreak.get(key) ?? 0) + 1;
+        this.normalStreak.set(key, streak);
+        if (streak >= RESOLVE_AFTER_NORMAL) {
+          const open = this.repository.findOpen(reading.nodeId, kind);
+          if (open) this.systemResolve(open);
+        }
+        continue;
+      }
+
+      this.normalStreak.set(key, 0);
+      raised.push(this.raiseOrUpdate(reading, current, kind));
     }
 
-    const existing = this.repository.findOpen(reading.nodeId, kind);
-    if (existing) {
-      const escalated = existing.severity !== "critical" && anomaly.severity === "critical";
-      const updated: Alert = {
-        ...existing,
-        readingId: reading.readingId,
-        severity: anomaly.severity,
-        message: this.formatter.format(reading, anomaly),
-        updatedAt: new Date(),
-        count: existing.count + 1,
-        status: escalated ? "raised" : existing.status,
-      };
-      this.repository.update(updated);
-      if (escalated) this.publisher.publish(updated);
-      return updated;
-    }
-
-    const now = new Date();
-    const alert: Alert = {
-      alertId: crypto.randomUUID(),
-      readingId: reading.readingId,
-      nodeId: reading.nodeId,
-      kind,
-      severity: anomaly.severity,
-      message: this.formatter.format(reading, anomaly),
-      createdAt: now,
-      updatedAt: now,
-      status: "raised",
-      count: 1,
-    };
-    this.repository.save(alert);
-    this.publisher.publish(alert);
-    return alert;
+    return raised.find((alert) => alert.severity === "critical") ?? raised.at(-1) ?? null;
   }
 
   recent(limit = 50): Alert[] {
@@ -117,6 +99,42 @@ export class AlertService {
 
   resolve(alertId: string): Alert {
     return this.transition(alertId, "resolve");
+  }
+
+  private raiseOrUpdate(reading: SensorReading, anomaly: Anomaly, kind: string): Alert {
+    const existing = this.repository.findOpen(reading.nodeId, kind);
+    if (existing) {
+      const escalated = existing.severity !== "critical" && anomaly.severity === "critical";
+      const updated: Alert = {
+        ...existing,
+        readingId: reading.readingId,
+        severity: anomaly.severity,
+        message: this.formatter.format(reading, anomaly),
+        updatedAt: new Date(),
+        count: existing.count + 1,
+        status: escalated ? "raised" : existing.status,
+      };
+      this.repository.update(updated);
+      if (escalated) this.publisher.publish(updated);
+      return updated;
+    }
+
+    const now = new Date();
+    const alert: Alert = {
+      alertId: crypto.randomUUID(),
+      readingId: reading.readingId,
+      nodeId: reading.nodeId,
+      kind,
+      severity: anomaly.severity,
+      message: this.formatter.format(reading, anomaly),
+      createdAt: now,
+      updatedAt: now,
+      status: "raised",
+      count: 1,
+    };
+    this.repository.save(alert);
+    this.publisher.publish(alert);
+    return alert;
   }
 
   private resolveOpenForNode(nodeId: string): void {
