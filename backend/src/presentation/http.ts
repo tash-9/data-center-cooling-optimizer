@@ -1,9 +1,16 @@
 import { Express, Response } from "express";
 import { Container } from "../composition/container";
 import { createToken, verifyPassword } from "../core/security";
-import { parseHours, parseReading, SensorReading } from "../domain/models";
+import { metrics } from "../core/observe";
+import { parseFormat, parseHours, parseLimit, parseReading, SensorReading } from "../domain/models";
 import { VERSION } from "../version";
 import { AuthedRequest, requireAdmin, requireUser } from "./auth";
+
+function statusFor(error: unknown, fallback = 400): number {
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("at most") || message.includes("must be json or text")) return 422;
+  return fallback;
+}
 
 function readingPayload(item: SensorReading) {
   return {
@@ -89,6 +96,12 @@ export function createApp(app: Express, container: Container): void {
           : null,
         alert: result.alert ? alertPayload(result.alert) : null,
       });
+      if (result.stored) metrics.readings_total += 1;
+      if (result.prediction) {
+        metrics.predictions_total += 1;
+        metrics.prediction_duration_ms_sum += result.prediction.durationMs;
+        if (result.prediction.modelName === "fallback") metrics.fallback_total += 1;
+      }
     } catch (error) {
       res.status(400).json({ detail: error instanceof Error ? error.message : "invalid reading" });
     }
@@ -96,10 +109,8 @@ export function createApp(app: Express, container: Container): void {
 
   app.get("/readings", (req: AuthedRequest, res: Response) => {
     try {
-      const requestedLimit = Number(req.query.limit ?? 50);
       const hours = req.query.hours === undefined ? null : parseHours(req.query.hours);
-      const rawLimit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : hours ? 3000 : 50;
-      const limit = Math.min(rawLimit, 500);
+      const limit = parseLimit(req.query.limit, hours ? 500 : 50);
       const nodeIds = container.monitoring.listNodeIds();
       const requestedNode = typeof req.query.node_id === "string" ? req.query.node_id.trim() : "";
       const selectedNode = requestedNode || container.monitoring.latestNodeId() || nodeIds[0] || "";
@@ -152,7 +163,7 @@ export function createApp(app: Express, container: Container): void {
           : null,
       });
     } catch (error) {
-      res.status(400).json({ detail: error instanceof Error ? error.message : "invalid readings request" });
+      res.status(statusFor(error)).json({ detail: error instanceof Error ? error.message : "invalid readings request" });
     }
   });
 
@@ -201,10 +212,16 @@ export function createApp(app: Express, container: Container): void {
   });
 
   app.get("/alerts", (req: AuthedRequest, res: Response) => {
-    const limit = Number(req.query.limit ?? 50);
+    let limit = 50;
+    try {
+      limit = parseLimit(req.query.limit);
+    } catch (error) {
+      res.status(statusFor(error)).json({ detail: error instanceof Error ? error.message : "invalid limit" });
+      return;
+    }
     const nodeId = typeof req.query.node_id === "string" ? req.query.node_id.trim() : "";
     const alerts = container.alerts
-      .recent(Number.isFinite(limit) && limit > 0 ? limit : 50)
+      .recent(limit)
       .filter((item) => !nodeId || item.nodeId === nodeId);
     res.json({
       open_count: container.alerts.openCount(),
@@ -263,7 +280,7 @@ export function createApp(app: Express, container: Container): void {
 
   app.get("/reports", (req: AuthedRequest, res: Response) => {
     try {
-      const report = container.reporting.buildReport(parseHours(req.query.hours), String(req.query.fmt ?? "json"));
+      const report = container.reporting.buildReport(parseHours(req.query.hours), parseFormat(req.query.fmt));
       const payload: Record<string, unknown> = {
         title: report.title,
         period_start: report.periodStart.toISOString(),
@@ -277,7 +294,7 @@ export function createApp(app: Express, container: Container): void {
       if (report.fmt === "text") payload.text = report.body.text ?? `${report.title}\n${report.summary}`;
       res.json(payload);
     } catch (error) {
-      res.status(400).json({ detail: error instanceof Error ? error.message : "invalid report request" });
+      res.status(statusFor(error)).json({ detail: error instanceof Error ? error.message : "invalid report request" });
     }
   });
 }

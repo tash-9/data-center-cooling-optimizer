@@ -3,7 +3,13 @@ import { buildContainer } from "./composition/container";
 async function main(): Promise<void> {
   const container = await buildContainer();
   const server = container.app.listen(container.config.port, container.config.host, () => {
-    console.log(`cooling API listening on http://${container.config.host}:${container.config.port}`);
+    console.log(
+      JSON.stringify({
+        level: "info",
+        service: "backend",
+        msg: `listening on ${container.config.host}:${container.config.port}`,
+      }),
+    );
   });
   const shutdown = () => {
     container.mqtt?.stop();

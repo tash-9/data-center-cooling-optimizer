@@ -24,6 +24,8 @@ import { PredictionModule } from "../application/prediction/service";
 import { RecommendationService } from "../application/recommendation/service";
 import { ReportingService } from "../application/reporting/service";
 import { AppConfig, loadConfig } from "../core/config";
+import { metrics } from "../core/observe";
+import { observeRequest } from "../presentation/observe";
 import { hashPassword } from "../core/security";
 import { CachingReadingRepository } from "../data_access/cachingReadingRepository";
 import {
@@ -144,9 +146,11 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
       worker: mlWorker,
       predictionUrl: config.predictionUrl || undefined,
       timeoutMs: config.predictionTimeoutMs,
+      budgetMs: config.predictionBudgetMs,
       breaker,
       bulkhead,
       retryAttempts: config.predictionRetries,
+      serviceKey: config.serviceKey,
     }),
     predictions,
   );
@@ -185,6 +189,13 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   const app = express();
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json());
+  app.use(observeRequest("backend"));
+  app.get("/metrics", (_req, res) => {
+    res.json({
+      ...metrics,
+      breaker: breaker.current,
+    });
+  });
 
   const container: Container = {
     config,
