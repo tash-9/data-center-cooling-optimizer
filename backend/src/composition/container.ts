@@ -25,9 +25,8 @@ import { RecommendationService } from "../application/recommendation/service";
 import { ForecastComparer } from "../application/reporting/comparison";
 import { ReportingService } from "../application/reporting/service";
 import { AppConfig, loadConfig } from "../core/config";
-import { metrics } from "../core/observe";
 import { observeRequest } from "../presentation/observe";
-import { hashPassword } from "../core/security";
+import { hashPassword, verifyPassword } from "../core/security";
 import { CachingReadingRepository } from "../data_access/cachingReadingRepository";
 import {
   AlertRepository,
@@ -73,7 +72,7 @@ export interface Container {
   alertEvents: MqttAlertPublisher | null;
   mlWorker: PythonMlWorker | null;
   breaker: CircuitBreaker;
-  thresholdCommand(next: Thresholds): UpdateThresholdCommand;
+  thresholdCommand(next: Thresholds, username?: string): UpdateThresholdCommand;
   recommendationDecisionCommand(
     readingId: string,
     nodeId: string,
@@ -83,9 +82,15 @@ export interface Container {
 }
 
 function seedUsers(users: UserRepository, adminPassword: string, operatorPassword: string): void {
-  if (!users.find("admin")) users.save({ username: "admin", passwordHash: hashPassword(adminPassword), role: "admin" });
-  if (!users.find("operator")) {
-    users.save({ username: "operator", passwordHash: hashPassword(operatorPassword), role: "operator" });
+  const accounts = [
+    { username: "admin", password: adminPassword, role: "admin" },
+    { username: "operator", password: operatorPassword, role: "operator" },
+  ];
+  for (const account of accounts) {
+    const existing = users.find(account.username);
+    if (!existing || !verifyPassword(account.password, existing.passwordHash)) {
+      users.save({ username: account.username, passwordHash: hashPassword(account.password), role: account.role });
+    }
   }
 }
 
@@ -140,7 +145,13 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   let mlWorker: PythonMlWorker | null = null;
   if (!config.predictionUrl) {
     mlWorker = new PythonMlWorker();
-    await mlWorker.start();
+    try {
+      await mlWorker.start();
+    } catch (error) {
+      console.error(`ml worker unavailable: ${error instanceof Error ? error.message : "unknown error"}`);
+      mlWorker.stop();
+      mlWorker = null;
+    }
   }
   const prediction = new PredictionModule(
     creatorFromConfig(config.predictionModel, {
@@ -150,13 +161,13 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
       budgetMs: config.predictionBudgetMs,
       breaker,
       bulkhead,
-      retryAttempts: config.predictionRetries,
+      retryAttempts: Math.max(1, config.predictionRetries),
       serviceKey: config.serviceKey,
     }),
     predictions,
   );
   const anomaly = new AnomalyDetectionService(anomalies, thresholds, detectorFromConfig(config.anomalyStrategy));
-  const recommendation = new RecommendationService(recommendations, thresholds);
+  const recommendation = new RecommendationService(recommendations, thresholds, readings);
   const publisher = new AlertPublisher();
   const dashboardFeed = new DashboardFeedObserver();
   const auditLog = new AuditAlertObserver();
@@ -191,18 +202,13 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     new ForecastComparer(config.predictionUrl, config.serviceKey),
   );
   const ingest = new ReadingPipelineFacade(monitoring, prediction, anomaly, recommendation, alerts);
-  const commands = new CommandInvoker();
+  const commands = new CommandInvoker(thresholds);
 
   const app = express();
+  app.disable("x-powered-by");
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json());
   app.use(observeRequest("backend"));
-  app.get("/metrics", (_req, res) => {
-    res.json({
-      ...metrics,
-      breaker: breaker.current,
-    });
-  });
 
   const container: Container = {
     config,
@@ -223,8 +229,8 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     alertEvents,
     mlWorker,
     breaker,
-    thresholdCommand(next: Thresholds) {
-      return new UpdateThresholdCommand(thresholds, next);
+    thresholdCommand(next: Thresholds, username = "") {
+      return new UpdateThresholdCommand(thresholds, next, username);
     },
     recommendationDecisionCommand(readingId, nodeId, decision, username) {
       return new RecordRecommendationDecisionCommand(recommendation, readingId, nodeId, decision, username);
@@ -232,6 +238,10 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
   };
 
   createApp(app, container);
+  app.use((error: { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const invalidJson = error?.type === "entity.parse.failed" || error instanceof SyntaxError;
+    res.status(invalidJson ? 400 : error.status || 500).json({ detail: invalidJson ? "invalid JSON" : "invalid request" });
+  });
 
   if (config.mqttEnabled) {
     container.mqtt = new MqttSubscriber(

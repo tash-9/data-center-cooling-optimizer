@@ -28,7 +28,7 @@ export abstract class PredictionService {
         runtime.breaker,
         runtime.timeoutMs ?? 500,
         runtime.bulkhead ?? new Bulkhead(8),
-        runtime.retryAttempts ?? 2,
+        Math.max(1, runtime.retryAttempts ?? 2),
         runtime.budgetMs ?? 1500,
       ),
       runtime.timeoutMs ?? 500,
@@ -63,7 +63,15 @@ export abstract class PredictionService {
       );
     }
     if (!this.runtime.worker) {
-      throw new Error("prediction worker is not running");
+      return {
+        name: modelName,
+        predictNext15Min: async (temperatures: number[]) => temperatures[temperatures.length - 1] ?? 0,
+        forecast: async (temperatures: number[]) => ({
+          value: temperatures[temperatures.length - 1] ?? 0,
+          modelName: "fallback",
+          durationMs: 0,
+        }),
+      };
     }
     return new PythonSklearnPredictor(modelName, this.runtime.worker);
   }

@@ -33,9 +33,15 @@ export class PythonMlWorker {
   private readonly pending: Array<(line: string) => void> = [];
   private queue: Promise<void> = Promise.resolve();
   private ready: Promise<void> = Promise.resolve();
+  private stopped = false;
+  private restartAttempt = 0;
+  private restartTimer: NodeJS.Timeout | null = null;
+  state: "stopped" | "starting" | "ready" | "restarting" | "unavailable" = "stopped";
 
   async start(): Promise<void> {
+    this.stopped = false;
     if (this.child) return;
+    this.state = "starting";
     const root = projectRoot();
     const child = spawn(pythonBin(), ["-u", workerScript(root)], {
       cwd: root,
@@ -52,21 +58,49 @@ export class PythonMlWorker {
       const text = String(chunk).trim();
       if (text) console.error(`ml worker: ${text}`);
     });
+    const started = new Promise<void>((resolve, reject) => {
+      const onError = (error: Error) => {
+        cleanup();
+        reject(error);
+      };
+      const onExit = (code: number | null) => {
+        cleanup();
+        reject(new Error(`sklearn worker exited with code ${code ?? "unknown"}`));
+      };
+      const cleanup = () => {
+        child.off("error", onError);
+        child.off("exit", onExit);
+      };
+      child.once("error", onError);
+      child.once("exit", onExit);
+      this.ready = this.nextLine().then((line) => {
+        const body = JSON.parse(line) as { ready?: boolean; error?: string };
+        if (!body.ready) {
+          throw new Error(body.error ?? "sklearn worker failed to start");
+        }
+      });
+      this.ready.then(() => {
+        cleanup();
+        resolve();
+      }, reject);
+    });
     child.on("exit", (code) => {
       this.child = null;
-      if (code && code !== 0) console.error(`ml worker exited with code ${code}`);
-    });
-
-    this.ready = this.nextLine().then((line) => {
-      const body = JSON.parse(line) as { ready?: boolean; error?: string };
-      if (!body.ready) {
-        throw new Error(body.error ?? "sklearn worker failed to start");
+      this.state = this.stopped ? "stopped" : "restarting";
+      while (this.pending.length) {
+        const waiter = this.pending.shift();
+        waiter?.("");
       }
+      if (code && code !== 0) console.error(`ml worker exited with code ${code}`);
+      if (!this.stopped) this.scheduleRestart();
     });
     try {
-      await this.ready;
+      await started;
+      this.state = "ready";
+      this.restartAttempt = 0;
     } catch (error) {
       this.stop();
+      this.state = "unavailable";
       throw error;
     }
   }
@@ -91,12 +125,35 @@ export class PythonMlWorker {
   }
 
   stop(): void {
+    this.stopped = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     this.lines?.close();
     this.lines = null;
-    if (!this.child) return;
+    if (!this.child) {
+      this.state = "stopped";
+      return;
+    }
     this.child.stdin.end();
     this.child.kill();
     this.child = null;
+    this.state = "stopped";
+  }
+
+  private scheduleRestart(): void {
+    if (this.stopped || this.restartTimer) return;
+    const delay = Math.min(5000, 1000 * 2 ** this.restartAttempt);
+    this.restartAttempt += 1;
+    this.state = "restarting";
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      void this.start().catch((error) => {
+        console.error(`ml worker restart failed: ${error instanceof Error ? error.message : "unknown error"}`);
+        this.scheduleRestart();
+      });
+    }, delay);
   }
 
   private nextLine(): Promise<string> {
