@@ -1,5 +1,6 @@
 import mqtt from "mqtt";
 import { MqttClientPort } from "./mqttClient";
+import { PUBLISH_TIMEOUT_MS, settleWithin } from "./timeout";
 
 export class MqttJsClient implements MqttClientPort {
   private client: mqtt.MqttClient | null = null;
@@ -42,7 +43,15 @@ export class MqttJsClient implements MqttClientPort {
   async publish(topic: string, message: string): Promise<boolean> {
     if (!this.connected || !this.client) return false;
     try {
-      await this.client.publishAsync(topic, message, { qos: 1 });
+      const published = await settleWithin(
+        this.client.publishAsync(topic, message, { qos: 1 }).then(() => true),
+        PUBLISH_TIMEOUT_MS,
+        false,
+      );
+      if (!published) {
+        console.error("edge mqtt publish timed out");
+        return false;
+      }
       return true;
     } catch (error) {
       console.error(`edge mqtt publish failed: ${error instanceof Error ? error.message : "unknown error"}`);
