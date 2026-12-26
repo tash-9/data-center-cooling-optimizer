@@ -21,14 +21,24 @@ import {
 import { TimedPredictionModel } from "../src/integration/ml/timedPredictionModel";
 import { PythonSklearnPredictor } from "../src/integration/ml/pythonSklearnPredictor";
 import { PythonMlWorker } from "../src/integration/ml/pythonWorker";
+import { CircuitBreaker } from "../src/resilience/circuitBreaker";
 import { authHeaders, sampleReading, startTestServer } from "./helpers";
+
+function testRuntime(worker: PythonMlWorker) {
+  return {
+    worker,
+    breaker: new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000 }),
+    timeoutMs: 1000,
+  };
+}
 
 test("factory method and timed model stay within the 1 second budget", async () => {
   const worker = new PythonMlWorker();
   await worker.start();
   try {
-    assert.ok(creatorFromConfig("linear", worker) instanceof LinearRegressionPredictionService);
-    assert.ok(creatorFromConfig("forest", worker) instanceof RandomForestPredictionService);
+    const runtime = testRuntime(worker);
+    assert.ok(creatorFromConfig("linear", runtime) instanceof LinearRegressionPredictionService);
+    assert.ok(creatorFromConfig("forest", runtime) instanceof RandomForestPredictionService);
     const timed = new TimedPredictionModel(new PythonSklearnPredictor("linear", worker));
     const forecast = await timed.predictNext15Min([24.2, 33.4]);
     assert.ok(forecast >= 29.4 && forecast <= 37.4);
@@ -42,7 +52,7 @@ test("linear forecast stays near latest reading after a spike", async () => {
   const worker = new PythonMlWorker();
   await worker.start();
   try {
-    const forecast = await creatorFromConfig("linear", worker).forecast([24.2, 33.4]);
+    const forecast = await creatorFromConfig("linear", testRuntime(worker)).forecast([24.2, 33.4]);
     assert.ok(forecast >= 29.4 && forecast <= 37.4);
   } finally {
     worker.stop();

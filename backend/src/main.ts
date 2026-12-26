@@ -7,7 +7,8 @@ async function main(): Promise<void> {
   });
   const shutdown = () => {
     container.mqtt?.stop();
-    container.mlWorker.stop();
+    container.alertEvents?.stop();
+    container.mlWorker?.stop();
     server.close();
   };
   process.on("SIGINT", shutdown);

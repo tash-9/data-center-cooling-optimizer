@@ -14,6 +14,10 @@ function projectRoot(): string {
   return path.resolve(process.cwd(), "..");
 }
 
+function workerScript(root: string): string {
+  return path.join(root, "ml", "worker.py");
+}
+
 function pythonBin(): string {
   if (process.env.PYTHON_BIN) return process.env.PYTHON_BIN;
   const windowsVenv = path.join(projectRoot(), ".venv", "Scripts", "python.exe");
@@ -33,7 +37,7 @@ export class PythonMlWorker {
   async start(): Promise<void> {
     if (this.child) return;
     const root = projectRoot();
-    const child = spawn(pythonBin(), ["-u", path.join(root, "ml", "worker.py")], {
+    const child = spawn(pythonBin(), ["-u", workerScript(root)], {
       cwd: root,
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, PYTHONPATH: root },
@@ -59,7 +63,12 @@ export class PythonMlWorker {
         throw new Error(body.error ?? "sklearn worker failed to start");
       }
     });
-    await this.ready;
+    try {
+      await this.ready;
+    } catch (error) {
+      this.stop();
+      throw error;
+    }
   }
 
   predict(model: string, temperatures: number[]): Promise<number> {

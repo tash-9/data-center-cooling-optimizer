@@ -21,7 +21,9 @@ export async function startTestServer(env: NodeJS.ProcessEnv = {}): Promise<{
   const body = (await login.json()) as { token: string };
   const close = server.close.bind(server);
   server.close = ((callback?: (err?: Error) => void) => {
-    container.mlWorker.stop();
+    container.mlWorker?.stop();
+    container.alertEvents?.stop();
+    container.mqtt?.stop();
     return close(callback);
   }) as typeof server.close;
   return { container, server, baseUrl, token: body.token };
