@@ -49,6 +49,11 @@ def test_forecast_comparison_uses_one_held_out_series() -> None:
     result = compare_forecasts()
     methods = result["methods"]
     assert result["same_test_data"] is True
+    assert result["horizon_minutes"] == 15
+    assert result["split"] == "time"
     assert methods["repeat_last_reading"]["samples"] == methods["linear"]["samples"]
     assert methods["linear"]["samples"] == methods["forest"]["samples"]
     assert methods["linear"]["samples"] > 100
+    assert methods["repeat_last_reading"]["mae"] >= 0
+    assert methods["linear"]["rmse"] >= 0
+    assert methods["forest"]["rmse"] >= 0

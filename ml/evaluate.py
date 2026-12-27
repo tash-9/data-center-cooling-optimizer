@@ -7,6 +7,7 @@ import numpy as np
 from ml.models.features import HORIZON_STEPS, LAGS
 from ml.models.linear_regression_predictor import LinearRegressionPredictor
 from ml.models.random_forest_predictor import RandomForestPredictor
+from ml.training import fit_models
 
 
 def held_out_series(seed: int = 42, steps: int = 1800) -> list[float]:
@@ -26,6 +27,14 @@ def held_out_series(seed: int = 42, steps: int = 1800) -> list[float]:
     return series
 
 
+def time_split(series: Sequence[float], train_fraction: float = 0.7) -> tuple[list[float], list[float]]:
+    values = [float(value) for value in series]
+    cut = int(len(values) * train_fraction)
+    if cut <= LAGS + HORIZON_STEPS or len(values) - cut <= LAGS + HORIZON_STEPS:
+        raise ValueError("series is too short for a time split")
+    return values[:cut], values[cut:]
+
+
 def _scores(errors: Sequence[float]) -> dict[str, float | int]:
     values = np.array(list(errors), dtype=float)
     return {
@@ -37,28 +46,38 @@ def _scores(errors: Sequence[float]) -> dict[str, float | int]:
 
 def compare_forecasts(series: Sequence[float] | None = None) -> dict[str, object]:
     values = list(series) if series is not None else held_out_series()
-    linear = LinearRegressionPredictor()
-    forest = RandomForestPredictor()
+    train, test = time_split(values)
+    linear_model, forest_model = fit_models(train)
+    linear = LinearRegressionPredictor(linear_model)
+    forest = RandomForestPredictor(forest_model)
     last_errors: list[float] = []
     linear_errors: list[float] = []
     forest_errors: list[float] = []
 
-    for index in range(LAGS, len(values) - HORIZON_STEPS):
-        history = values[index - LAGS : index]
-        actual = values[index + HORIZON_STEPS - 1]
+    for index in range(LAGS, len(test) - HORIZON_STEPS):
+        history = test[index - LAGS : index]
+        actual = test[index + HORIZON_STEPS - 1]
         last_errors.append(history[-1] - actual)
         linear_errors.append(linear.predict_next_15_min(history) - actual)
         forest_errors.append(forest.predict_next_15_min(history) - actual)
 
+    methods = {
+        "repeat_last_reading": {"name": "repeat_last_reading", **_scores(last_errors)},
+        "linear": {"name": "linear", **_scores(linear_errors)},
+        "forest": {"name": "forest", **_scores(forest_errors)},
+    }
+    baseline_mae = float(methods["repeat_last_reading"]["mae"])
     return {
         "horizon_minutes": 15,
+        "split": "time",
+        "train_fraction": 0.7,
+        "train_samples": len(train),
+        "test_samples": len(test),
         "test_seed": 42,
         "same_test_data": True,
-        "methods": {
-            "repeat_last_reading": {"name": "repeat_last_reading", **_scores(last_errors)},
-            "linear": {"name": "linear", **_scores(linear_errors)},
-            "forest": {"name": "forest", **_scores(forest_errors)},
-        },
+        "methods": methods,
+        "linear_beats_repeat_last_mae": float(methods["linear"]["mae"]) < baseline_mae,
+        "forest_beats_repeat_last_mae": float(methods["forest"]["mae"]) < baseline_mae,
     }
 
 
