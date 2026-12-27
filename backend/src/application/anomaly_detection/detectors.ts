@@ -77,3 +77,29 @@ export function detectorFromConfig(name: string): AnomalyDetector {
   if (name === "model") return new ModelAnomalyDetector();
   return new ThresholdAnomalyDetector();
 }
+
+export function detectSuddenRise(
+  reading: SensorReading,
+  history: SensorReading[],
+  riseLimitC: number,
+  windowMs: number,
+): Anomaly | null {
+  const currentAt = reading.recordedAt.getTime();
+  const windowStart = currentAt - windowMs;
+  const prior = history.filter((item) => {
+    if (item.nodeId !== reading.nodeId || item.readingId === reading.readingId) return false;
+    if (!Number.isFinite(item.temperatureC)) return false;
+    const at = item.recordedAt.getTime();
+    return Number.isFinite(at) && at >= windowStart && at <= currentAt;
+  });
+  if (prior.length === 0) return null;
+  const baseline = Math.min(...prior.map((item) => item.temperatureC));
+  const rise = reading.temperatureC - baseline;
+  if (rise < riseLimitC) return null;
+  return anomaly(
+    reading,
+    "temperature_rise",
+    "warning",
+    `Temperature rose ${rise.toFixed(1)}C in ${Math.round(windowMs / 1000)}s (limit ${riseLimitC.toFixed(1)}C)`,
+  );
+}

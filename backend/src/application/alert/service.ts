@@ -24,7 +24,11 @@ export class AlertService {
     const byKind = new Map<string, Anomaly>();
     for (const item of incoming) {
       if (!this.checker.needsAlert(item)) continue;
-      byKind.set(alertKindFamily(item.kind), item);
+      const family = alertKindFamily(item.kind);
+      const existing = byKind.get(family);
+      if (!existing || (existing.severity !== "critical" && item.severity === "critical")) {
+        byKind.set(family, item);
+      }
     }
 
     const kinds = new Set<string>([...TRACKED_KINDS, ...byKind.keys()]);

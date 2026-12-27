@@ -56,9 +56,10 @@ export class ReadingPipelineFacade {
     metrics.predictions_total += 1;
     metrics.prediction_duration_ms_sum += prediction.durationMs;
     if (prediction.modelName === "fallback") metrics.fallback_total += 1;
-    const anomalies = this.anomaly.inspect(reading, prediction);
+    const nodeHistory = this.monitoring.recent(500, reading.nodeId);
+    const anomalies = this.anomaly.inspect(reading, prediction, nodeHistory);
     const anomaly = primaryAnomaly(anomalies);
-    const recommendation = this.recommendation.suggest(reading, prediction, anomaly);
+    const recommendation = this.recommendation.suggest(reading, prediction, anomalies);
     const alert = this.alerts.handle(reading, anomalies);
     return { stored: true, duplicate: false, prediction, anomaly, anomalies, recommendation, alert };
   }
