@@ -21,7 +21,9 @@ function cleanAlertMessage(message: string): string {
 function humanizeAction(action: string | undefined): string {
   if (!action) return "No action";
   const labels: Record<string, string> = {
+    urgent: "Urgent",
     increase_cooling: "Increase cooling",
+    act_early: "Act early",
     reduce_humidity: "Reduce humidity",
     watch_workload: "Watch workload",
     maintain: "Keep current cooling",
@@ -85,13 +87,22 @@ export function buildReadableReport(payload: ReportResponse): string {
     lines.push("No forecast yet.");
   }
 
+  const energy = asRecord(body?.energy);
+  lines.push("", "Estimated energy");
+  if (energy && typeof energy.estimated_kwh === "number") {
+    lines.push(String(energy.label ?? "Estimated cooling energy from the simulation, not a meter reading."));
+    lines.push(`Estimated cooling energy: ${energy.estimated_kwh} kWh from ${String(energy.reading_count ?? 0)} readings.`);
+  } else {
+    lines.push("Estimated energy is not available.");
+  }
+
   lines.push("", "Forecast comparison");
   const last = asRecord(methods?.repeat_last_reading);
   const linear = asRecord(methods?.linear);
   const forest = asRecord(methods?.forest);
   if (last && linear && forest) {
     lines.push(
-      `Same held-out test data, ${String(comparison?.horizon_minutes ?? 15)} minute horizon, ${String(linear.samples ?? "")} samples.`,
+      `Time-split test data, ${String(comparison?.horizon_minutes ?? 15)} minute horizon, ${String(linear.samples ?? "")} samples.`,
     );
     lines.push(`Repeat last reading: MAE ${String(last.mae)} °C, RMSE ${String(last.rmse)} °C`);
     lines.push(`Linear: MAE ${String(linear.mae)} °C, RMSE ${String(linear.rmse)} °C`);

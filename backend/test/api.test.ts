@@ -100,7 +100,7 @@ test("normal reading, duplicate, spike, and report pipeline", async () => {
     };
     assert.equal(spikeBody.anomaly.severity, "critical");
     assert.equal(spikeBody.alert.severity, "critical");
-    assert.equal(spikeBody.recommendation.action, "increase_cooling");
+    assert.equal(spikeBody.recommendation.action, "urgent");
 
     const report = await fetch(`${baseUrl}/reports`, { headers: authHeaders(token) });
     const reportBody = (await report.json()) as {
@@ -109,6 +109,7 @@ test("normal reading, duplicate, spike, and report pipeline", async () => {
       body: {
         reading_count: number;
         forecast_comparison: { same_test_data: boolean; methods: Record<string, { mae: number }> };
+        energy: { estimated: boolean; estimated_kwh: number };
       };
     };
     assert.ok(reportBody.summary);
@@ -118,6 +119,8 @@ test("normal reading, duplicate, spike, and report pipeline", async () => {
     assert.ok(reportBody.body.forecast_comparison.methods.repeat_last_reading);
     assert.ok(reportBody.body.forecast_comparison.methods.linear);
     assert.ok(reportBody.body.forecast_comparison.methods.forest);
+    assert.equal(reportBody.body.energy.estimated, true);
+    assert.ok(reportBody.body.energy.estimated_kwh > 0);
   } finally {
     server.close();
   }

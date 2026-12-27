@@ -18,16 +18,43 @@ interface ReportData {
   prediction: ReturnType<PredictionModule["latest"]>;
   recommendation: ReturnType<RecommendationService["latest"]>;
   comparison: ForecastComparison | null;
+  energy: {
+    estimated: true;
+    label: string;
+    interval_seconds: number;
+    estimated_kwh: number;
+    reading_count: number;
+  };
 }
 
 function formatWhen(value: Date): string {
   return value.toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
 }
 
+function estimateEnergy(readings: Array<{ temperatureC: number; workloadPct: number }>): ReportData["energy"] {
+  const intervalSeconds = 10;
+  const hours = intervalSeconds / 3600;
+  let kwh = 0;
+  for (const reading of readings) {
+    const coolingKw = 1.6 + Math.max(0, reading.temperatureC - 24) * 0.12 + (reading.workloadPct / 100) * 0.4;
+    kwh += coolingKw * hours;
+  }
+  return {
+    estimated: true,
+    label: "Estimated cooling energy from the simulation, not a meter reading.",
+    interval_seconds: intervalSeconds,
+    estimated_kwh: Number(kwh.toFixed(3)),
+    reading_count: readings.length,
+  };
+}
+
 function humanizeAction(action: string | undefined): string {
   if (!action) return "No action";
   const labels: Record<string, string> = {
+    urgent: "Urgent",
     increase_cooling: "Increase cooling",
+    act_early: "Act early",
+    reduce_humidity: "Reduce humidity",
     watch_workload: "Watch workload",
     maintain: "Keep current cooling",
   };
@@ -79,6 +106,7 @@ export abstract class ReportGenerator {
       prediction: this.prediction.latest(),
       recommendation: this.recommendation.latest(),
       comparison: await this.comparer.load(),
+      energy: estimateEnergy(readings),
     };
   }
 
@@ -124,6 +152,7 @@ export abstract class ReportGenerator {
         status: alert.status,
       })),
       forecast_comparison: data.comparison,
+      energy: data.energy,
     };
   }
 
@@ -158,11 +187,17 @@ export abstract class ReportGenerator {
       lines.push("No forecast yet.");
     }
 
+    lines.push("", "Estimated energy");
+    lines.push(data.energy.label);
+    lines.push(
+      `Estimated cooling energy: ${data.energy.estimated_kwh.toFixed(3)} kWh from ${data.energy.reading_count} readings.`,
+    );
+
     lines.push("", "Forecast comparison");
     if (data.comparison) {
       const methods = data.comparison.methods;
       lines.push(
-        `Same held-out test data, ${data.comparison.horizon_minutes} minute horizon, ${methods.linear.samples} samples.`,
+        `Time-split test data, ${data.comparison.horizon_minutes} minute horizon, ${methods.linear.samples} samples.`,
       );
       lines.push(
         `Repeat last reading: MAE ${methods.repeat_last_reading.mae.toFixed(3)} °C, RMSE ${methods.repeat_last_reading.rmse.toFixed(3)} °C`,
