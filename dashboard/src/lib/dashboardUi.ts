@@ -69,7 +69,9 @@ export function alertTone(severity: string): "warning" | "critical" | "default" 
 export function humanizeAction(action: string | undefined): string {
   if (!action) return "No action";
   const labels: Record<string, string> = {
+    urgent: "Urgent",
     increase_cooling: "Increase cooling",
+    act_early: "Act early",
     reduce_humidity: "Reduce humidity",
     watch_workload: "Watch workload",
     maintain: "Keep current cooling",
@@ -133,9 +135,9 @@ export function buildRoomStatus(
     };
   }
 
-  if (recommendation?.action === "watch_workload") {
+  if (recommendation?.action === "act_early" || recommendation?.action === "watch_workload") {
     return {
-      kind: "ok",
+      kind: recommendation.action === "act_early" ? "warning" : "ok",
       title: humanizeAction(recommendation.action),
       detail: recommendation.reason,
     };

@@ -6,6 +6,7 @@ import {
   RecommendationDecision,
   SensorReading,
 } from "../../domain/models";
+import { hasSuddenRise } from "../anomaly_detection/service";
 
 export class RecommendationService {
   constructor(
@@ -14,16 +15,29 @@ export class RecommendationService {
     private readonly readings: ReadingRepository,
   ) {}
 
-  suggest(reading: SensorReading, prediction: Prediction, anomaly: Anomaly | null): Recommendation {
+  suggest(reading: SensorReading, prediction: Prediction, anomalies: Anomaly[] | Anomaly | null): Recommendation {
     const limits = this.thresholds.get();
+    const found = Array.isArray(anomalies) ? anomalies : anomalies ? [anomalies] : [];
+    const current = reading.temperatureC;
+    const forecast = prediction.predictedTempC;
     let action = "maintain";
-    let reason = "Temperature is within the safe band. Keep the current cooling level.";
-    if (anomaly?.severity === "critical") {
+    let reason = "Temperature and the 15-minute forecast are within limits. Keep the current cooling level.";
+
+    if (current >= limits.tempCritC) {
+      action = "urgent";
+      reason = "Current temperature is above the critical limit. Act urgently.";
+    } else if (current >= limits.tempWarnC && forecast >= limits.tempCritC) {
+      action = "urgent";
+      reason = "Current temperature is above warning and the 15-minute forecast is above critical. Act urgently.";
+    } else if (current >= limits.tempWarnC) {
       action = "increase_cooling";
-      reason = "Critical temperature: raise cooling immediately.";
-    } else if (reading.temperatureC >= limits.tempWarnC) {
-      action = "increase_cooling";
-      reason = "Current temperature is above the warning limit.";
+      reason = "Current temperature is above the warning limit. Increase cooling.";
+    } else if (forecast >= limits.tempWarnC) {
+      action = "act_early";
+      reason = "Current temperature is normal, but the 15-minute forecast is above a limit. Act early.";
+    } else if (hasSuddenRise(found)) {
+      action = "act_early";
+      reason = "A sudden temperature rise was detected. Act early.";
     } else if (reading.humidityPct >= limits.humidityWarnPct) {
       action = "reduce_humidity";
       reason = "Humidity is above the warning limit. Reduce humidity.";
@@ -31,6 +45,7 @@ export class RecommendationService {
       action = "watch_workload";
       reason = "High workload may raise temperature soon. Keep cooling ready.";
     }
+
     const recommendation: Recommendation = {
       readingId: reading.readingId,
       action,

@@ -52,8 +52,8 @@ test("BUG-28 an accepted recommendation stays accepted for the same action", asy
     const after = (await (await fetch(`${baseUrl}/readings?node_id=edge-1`, { headers: authHeaders(token) })).json()) as {
       latest_recommendation: { action: string; decision: string | null };
     };
-    assert.equal(firstBody.recommendation.action, "increase_cooling");
-    assert.equal(after.latest_recommendation.action, "increase_cooling");
+    assert.equal(firstBody.recommendation.action, "urgent");
+    assert.equal(after.latest_recommendation.action, "urgent");
     assert.equal(after.latest_recommendation.decision, "accepted");
   } finally {
     server.close();
