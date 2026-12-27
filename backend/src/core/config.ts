@@ -21,12 +21,16 @@ export interface AppConfig {
   mqttAlertTopic: string;
   mqttUsername: string;
   mqttPassword: string;
+  mqttTls: boolean;
+  mqttCaFile: string;
   tokenSecret: string;
   adminPassword: string;
   operatorPassword: string;
   corsOrigin: string;
   tempWarnC: number;
   tempCritC: number;
+  tempRiseC: number;
+  tempRiseWindowS: number;
   host: string;
   port: number;
   loginRateLimit: number;
@@ -81,6 +85,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (tempWarnC >= tempCritC) {
     throw new Error("TEMP_WARN_C must be below TEMP_CRIT_C");
   }
+  const tempRiseC = requiredNumber(env, "TEMP_RISE_C", "3", { min: 0.1, max: 40 });
+  const tempRiseWindowS = requiredNumber(env, "TEMP_RISE_WINDOW_S", "60", { min: 1, max: 3600, integer: true });
   return {
     storage: (env.STORAGE ?? "sqlite").toLowerCase(),
     sqlitePath: env.SQLITE_PATH ?? path.join(process.cwd(), "data", "cooling.db"),
@@ -102,12 +108,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mqttAlertTopic: env.MQTT_ALERT_TOPIC ?? "datacenter/events/alert/raised",
     mqttUsername: env.MQTT_USERNAME ?? "",
     mqttPassword: env.MQTT_PASSWORD ?? "",
+    mqttTls: flag(env.MQTT_TLS, "false"),
+    mqttCaFile: env.MQTT_CA_FILE ?? "",
     tokenSecret: requiredSecret(env, "TOKEN_SECRET", 16),
     adminPassword: requiredSecret(env, "ADMIN_PASSWORD", 8),
     operatorPassword: requiredSecret(env, "OPERATOR_PASSWORD", 8),
     corsOrigin: env.CORS_ORIGIN ?? "http://localhost:5173",
     tempWarnC,
     tempCritC,
+    tempRiseC,
+    tempRiseWindowS,
     host: env.HOST ?? "0.0.0.0",
     port: requiredNumber(env, "PORT", "8000", { min: 1, max: 65535, integer: true }),
     loginRateLimit: requiredNumber(env, "LOGIN_RATE_LIMIT", "10", { min: 1, integer: true }),

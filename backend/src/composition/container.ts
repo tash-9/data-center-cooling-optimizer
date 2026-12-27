@@ -166,7 +166,10 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
     }),
     predictions,
   );
-  const anomaly = new AnomalyDetectionService(anomalies, thresholds, detectorFromConfig(config.anomalyStrategy));
+  const anomaly = new AnomalyDetectionService(anomalies, thresholds, detectorFromConfig(config.anomalyStrategy), {
+    riseLimitC: config.tempRiseC,
+    windowMs: config.tempRiseWindowS * 1000,
+  });
   const recommendation = new RecommendationService(recommendations, thresholds, readings);
   const publisher = new AlertPublisher();
   const dashboardFeed = new DashboardFeedObserver();
@@ -183,6 +186,7 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
       config.mqttAlertTopic,
       config.mqttUsername,
       config.mqttPassword,
+      { enabled: config.mqttTls, caFile: config.mqttCaFile },
     );
     alertEvents.start();
     publisher.subscribe(alertEvents);
@@ -251,6 +255,7 @@ export async function buildContainer(env: NodeJS.ProcessEnv = process.env): Prom
       config.mqttTopic,
       config.mqttUsername,
       config.mqttPassword,
+      { enabled: config.mqttTls, caFile: config.mqttCaFile },
     );
     container.mqtt.start();
   }

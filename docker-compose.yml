@@ -4,18 +4,19 @@ services:
       context: ./infra/mosquitto
       dockerfile: Dockerfile
     ports:
-      - "1883:1883"
+      - "8883:8883"
     environment:
       MQTT_EDGE_PASSWORD: ${MQTT_EDGE_PASSWORD:?missing}
       MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD:?missing}
       MQTT_NOTIFICATION_PASSWORD: ${MQTT_NOTIFICATION_PASSWORD:?missing}
     volumes:
       - mosquitto-data:/mosquitto/data
+      - mosquitto-certs:/mosquitto/certs
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "mosquitto_pub -h 127.0.0.1 -p 1883 -u backend -P $$MQTT_BACKEND_PASSWORD -t healthcheck/ping -m ok",
+          "mosquitto_pub -h 127.0.0.1 -p 8883 --cafile /mosquitto/certs/ca.crt -u backend -P $$MQTT_BACKEND_PASSWORD -t healthcheck/ping -m ok",
         ]
       interval: 5s
       timeout: 5s
@@ -59,7 +60,9 @@ services:
       MQTT_ENABLED: "true"
       MQTT_EVENTS_ENABLED: "true"
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
+      MQTT_PORT: "8883"
+      MQTT_TLS: "true"
+      MQTT_CA_FILE: /mosquitto/certs/ca.crt
       MQTT_TOPIC: datacenter/room1/readings
       MQTT_ALERT_TOPIC: datacenter/events/alert/raised
       MQTT_USERNAME: backend
@@ -68,10 +71,13 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?missing}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:?missing}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5174}
+      TEMP_RISE_C: ${TEMP_RISE_C:-3}
+      TEMP_RISE_WINDOW_S: ${TEMP_RISE_WINDOW_S:-60}
       HOST: "0.0.0.0"
       PORT: "8000"
     volumes:
       - backend-data:/data
+      - mosquitto-certs:/mosquitto/certs:ro
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -86,7 +92,9 @@ services:
       - "8003"
     environment:
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
+      MQTT_PORT: "8883"
+      MQTT_TLS: "true"
+      MQTT_CA_FILE: /mosquitto/certs/ca.crt
       MQTT_ALERT_TOPIC: datacenter/events/alert/raised
       MQTT_USERNAME: notification
       MQTT_PASSWORD: ${MQTT_NOTIFICATION_PASSWORD:?missing}
@@ -96,6 +104,7 @@ services:
       PORT: "8003"
     volumes:
       - notification-data:/data
+      - mosquitto-certs:/mosquitto/certs:ro
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -128,7 +137,9 @@ services:
     environment:
       NODE_ID: edge-1
       MQTT_HOST: mosquitto
-      MQTT_PORT: "1883"
+      MQTT_PORT: "8883"
+      MQTT_TLS: "true"
+      MQTT_CA_FILE: /mosquitto/certs/ca.crt
       MQTT_TOPIC: datacenter/room1/readings
       MQTT_USERNAME: edge
       MQTT_PASSWORD: ${MQTT_EDGE_PASSWORD:?missing}
@@ -138,6 +149,7 @@ services:
       EDGE_CLEAR_C: ${EDGE_CLEAR_C:-30}
     volumes:
       - edge-data:/data
+      - mosquitto-certs:/mosquitto/certs:ro
     depends_on:
       mosquitto:
         condition: service_healthy
@@ -156,3 +168,4 @@ volumes:
   edge-data:
   notification-data:
   mosquitto-data:
+  mosquitto-certs:
