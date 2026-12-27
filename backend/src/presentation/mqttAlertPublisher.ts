@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import mqtt from "mqtt";
 import { Alert } from "../domain/models";
 import { AlertObserver } from "../application/alert/observers";
-import { mqttConnectOptions } from "./mqttOptions";
+import { mqttBrokerUrl, mqttConnectOptions, MqttTlsOptions } from "./mqttOptions";
 
 export class MqttAlertPublisher implements AlertObserver {
   private client: mqtt.MqttClient | null = null;
@@ -13,12 +13,13 @@ export class MqttAlertPublisher implements AlertObserver {
     private readonly topic: string,
     private readonly username = "",
     private readonly password = "",
+    private readonly tls: MqttTlsOptions = { enabled: false, caFile: "" },
   ) {}
 
   start(): void {
     this.client = mqtt.connect(
-      `mqtt://${this.host}:${this.port}`,
-      mqttConnectOptions("cloud-alert-publisher", this.username, this.password, false),
+      mqttBrokerUrl(this.host, this.port, this.tls.enabled),
+      mqttConnectOptions("cloud-alert-publisher", this.username, this.password, false, this.tls),
     );
     this.client.on("error", (error) => {
       console.error(`alert mqtt error: ${error.message}`);

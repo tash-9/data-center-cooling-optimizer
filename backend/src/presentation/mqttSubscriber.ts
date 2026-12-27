@@ -1,7 +1,7 @@
 import mqtt from "mqtt";
 import { ReadingPipelineFacade } from "../application/ingest";
 import { parseReading } from "../domain/models";
-import { mqttConnectOptions } from "./mqttOptions";
+import { mqttBrokerUrl, mqttConnectOptions, MqttTlsOptions } from "./mqttOptions";
 import { SerialQueue } from "./serialQueue";
 
 export class MqttSubscriber {
@@ -15,12 +15,13 @@ export class MqttSubscriber {
     private readonly topic: string,
     private readonly username = "",
     private readonly password = "",
+    private readonly tls: MqttTlsOptions = { enabled: false, caFile: "" },
   ) {}
 
   start(): void {
     this.client = mqtt.connect(
-      `mqtt://${this.host}:${this.port}`,
-      mqttConnectOptions("cloud-backend", this.username, this.password, false),
+      mqttBrokerUrl(this.host, this.port, this.tls.enabled),
+      mqttConnectOptions("cloud-backend", this.username, this.password, false, this.tls),
     );
     this.client.on("connect", () => {
       this.client?.subscribe(this.topic, { qos: 1 }, (error) => {

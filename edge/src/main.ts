@@ -23,11 +23,15 @@ async function main(): Promise<void> {
   const interval = intervalSeconds * 1000;
   const username = process.env.MQTT_USERNAME ?? "";
   const password = process.env.MQTT_PASSWORD ?? "";
+  const tlsEnabled = ["1", "true", "yes"].includes((process.env.MQTT_TLS ?? "false").toLowerCase());
+  const caFile = process.env.MQTT_CA_FILE ?? "";
   const dbPath = process.env.EDGE_DB ?? path.join(__dirname, "..", "data", "edge_buffer.db");
   const limits = loadAlarmLimits();
 
   const buffer = new SqliteBuffer(dbPath);
-  const manager = MqttConnectionManager.getInstance(new MqttJsClient(username, password));
+  const manager = MqttConnectionManager.getInstance(
+    new MqttJsClient(username, password, { enabled: tlsEnabled, caFile }),
+  );
   const publisher = new LoggingPublisher(new RetryingPublisher(manager, 3));
   await publisher.connect(host, port, nodeId);
   const alarm = new LocalAlarm(limits);

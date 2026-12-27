@@ -1,6 +1,12 @@
+import fs from "node:fs";
 import mqtt from "mqtt";
 import { MqttClientPort } from "./mqttClient";
 import { PUBLISH_TIMEOUT_MS, settleWithin } from "./timeout";
+
+export interface EdgeMqttTls {
+  enabled: boolean;
+  caFile: string;
+}
 
 export class MqttJsClient implements MqttClientPort {
   private client: mqtt.MqttClient | null = null;
@@ -9,17 +15,24 @@ export class MqttJsClient implements MqttClientPort {
   constructor(
     private readonly username = "",
     private readonly password = "",
+    private readonly tls: EdgeMqttTls = { enabled: false, caFile: "" },
   ) {}
 
   async connect(host: string, port: number, clientId: string): Promise<boolean> {
     if (!this.client) {
-      this.client = mqtt.connect(`mqtt://${host}:${port}`, {
+      const options: mqtt.IClientOptions = {
         clientId,
         reconnectPeriod: 2000,
         clean: true,
         ...(this.username ? { username: this.username } : {}),
         ...(this.password ? { password: this.password } : {}),
-      });
+      };
+      if (this.tls.enabled) {
+        if (!this.tls.caFile) throw new Error("MQTT_CA_FILE is required when MQTT TLS is enabled");
+        options.ca = fs.readFileSync(this.tls.caFile);
+        options.rejectUnauthorized = true;
+      }
+      this.client = mqtt.connect(`${this.tls.enabled ? "mqtts" : "mqtt"}://${host}:${port}`, options);
       this.client.on("connect", () => {
         this.connected = true;
       });
