@@ -7,7 +7,7 @@ The backend, edge node, dashboard, gateway, and notification service are written
 ## Layout
 
 ```
-data-center-cooling-optimizer/
+data-center-monitoring/
   gateway/                 JWT check, rate limit, and proxy
   backend/                 Express core API and TypeScript prediction client
   services/prediction/     FastAPI wrapper around the sklearn models
@@ -45,7 +45,7 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 Install the Python ML libraries once:
 
 ```powershell
-cd data-center-cooling-optimizer
+cd data-center-monitoring
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r ml\requirements.txt
 ```
@@ -53,7 +53,7 @@ python -m venv .venv
 Then start the API:
 
 ```powershell
-cd data-center-cooling-optimizer\backend
+cd data-center-monitoring\backend
 npm install
 copy .env.example .env
 $env:STORAGE = "sqlite"
@@ -68,7 +68,7 @@ npm start
 In a second terminal:
 
 ```powershell
-cd data-center-cooling-optimizer\dashboard
+cd data-center-monitoring\dashboard
 npm install
 npm run dev
 ```
@@ -82,12 +82,13 @@ Copy `.env.example` to `.env` before Docker Compose. Demo users come from that f
 
 The login form starts empty.
 
-The dashboard can send a normal reading or a temperature spike. The edge node can also publish if Mosquitto is running:
+The dashboard can send a normal reading or a temperature spike. The edge node can also publish if a local Mosquitto broker is running on port 1883 without TLS:
 
 ```powershell
-cd data-center-cooling-optimizer\edge
+cd data-center-monitoring\edge
 npm install
 $env:MQTT_HOST = "localhost"
+$env:MQTT_PORT = "1883"
 $env:MQTT_USERNAME = "edge"
 $env:MQTT_PASSWORD = "edge-secret"
 npm start
@@ -95,10 +96,12 @@ npm start
 
 Set `MQTT_ENABLED=true`, `MQTT_USERNAME=backend`, and `MQTT_PASSWORD=backend-secret` on the backend so it consumes that topic. Set `MQTT_EVENTS_ENABLED=true` so raised alerts are published for the notification service. The notification service uses `MQTT_USERNAME=notification` and `MQTT_PASSWORD=notification-secret`.
 
+Docker Compose is the usual demo path. Compose Mosquitto uses TLS on port 8883, and the Compose edge service already has `MQTT_TLS=true` and the CA file.
+
 To run the extracted prediction service locally:
 
 ```powershell
-cd data-center-cooling-optimizer
+cd data-center-monitoring
 $env:PYTHONPATH = (Get-Location).Path
 .\.venv\Scripts\python.exe -m uvicorn services.prediction.app:app --host 127.0.0.1 --port 8001
 ```
@@ -133,4 +136,4 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Compose succeeded when `docker compose ps` shows every service `Up`, Mosquitto and all three prediction copies `healthy`, gateway on port 8000, dashboard on port 5174, and Mosquitto on port 1883. The core API, prediction service, and notification service stay on the internal network. Then check `GET http://127.0.0.1:8000/health`, the dashboard on port 5174, and an edge log line `published edge-1-...`. Match that `reading_id` in backend storage. Anonymous MQTT publishing must be refused. Prediction and Notification need `SERVICE_KEY` from `.env`. The edge alarm limits come from `EDGE_CRIT_C` and `EDGE_CLEAR_C`. The cooling report compares repeat-last-reading, Linear, and Random Forest on the same held-out test data. Full Compose, security, limit, and recovery checks are in `docs/final-report.md`.
+Compose succeeded when `docker compose ps` shows every service `Up`, Mosquitto and all three prediction copies `healthy`, gateway on port 8000, dashboard on port 5174, and Mosquitto TLS on port 8883. The core API, prediction service, and notification service stay on the internal network. Then check `GET http://127.0.0.1:8000/health`, the dashboard on port 5174, and an edge log line `sampled edge-1-...`. Match that `reading_id` in backend storage. Anonymous MQTT publishing must be refused. Prediction and Notification need `SERVICE_KEY` from `.env`. The edge alarm limits come from `EDGE_CRIT_C` and `EDGE_CLEAR_C`. The cooling report compares repeat-last-reading, Linear, and Random Forest on the same held-out test data. Energy figures in that report are simulated estimates, not meter readings. Full Compose, security, limit, and recovery checks are in `docs/final-report.md`.
