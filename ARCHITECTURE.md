@@ -10,9 +10,9 @@ Temperature models are Python classes that use scikit-learn. In Docker, the core
 
 - The gateway listens on `HOST`, default `0.0.0.0`, and is the only published API port in Docker Compose.
 - The core API still checks the token. The gateway check is the first line of defence.
-- The edge keeps one MQTT client and reconnects that same client. A reading is marked sent only after the broker acknowledges publish.
+- The edge keeps one MQTT client and reconnects that same client. A reading stays in the buffer until the backend acknowledges that it was saved.
 - The edge rejects an impossible reading before it is buffered, then runs the local alarm, then publishes. The local alarm only writes a log. It controls no cooling equipment. Its limits (`EDGE_CRIT_C`, `EDGE_CLEAR_C`) are separate from the dashboard thresholds.
-- The backend subscriber resubscribes on every `connect`, including after a broker restart. A bad MQTT payload is logged and dropped.
+- The backend subscriber resubscribes on every `connect`, including after a broker restart. A bad MQTT payload is logged and dropped. A storage lock is retried and is not acknowledged as invalid.
 - Forecast history uses the latest readings for that `node_id` only, so a second node does not mix into another node's prediction.
 - Compose waits for the Mosquitto healthcheck and the prediction healthcheck before starting the backend.
 - The sklearn models are trained once and loaded when the prediction service starts. Each forecast reuses those loaded models.
@@ -47,7 +47,7 @@ Dependencies point downward only. `backend/test/layering.test.ts` fails if an in
 | Attribute | Mechanism now |
 |---|---|
 | Availability | Edge saves every valid reading in the local buffer before publish. Prediction failure falls back to the last reading |
-| Reliability | Unique reading IDs; cloud ignores duplicates; buffer marked sent only after the broker acknowledges publish; notification de-duplicates by `alertId` and severity; MQTT readings are ingested one at a time |
+| Reliability | Unique reading IDs; cloud ignores duplicates; buffer kept until the backend acknowledges a save; notification de-duplicates by `alertId` and severity; MQTT readings are ingested one at a time |
 | Maintainability | Prediction model chosen in one config line: `PREDICTION_MODEL` |
 | Performance | Forecast uses the scikit-learn model loaded at start-up; HTTP prediction times out after 500 ms |
 | Security | Gateway and core both require a token except login and health; hashed passwords; admin-only thresholds; MQTT passwords and topic ACLs; Prediction and Notification require `SERVICE_KEY`; secrets in `.env` |
@@ -217,7 +217,7 @@ flowchart LR
 
 ## Why QoS 1
 
-The edge publishes readings with QoS 1 and marks a buffer row sent only after the broker ack. The backend already ignores a repeated `reading_id`, so at-least-once delivery is enough. QoS 0 could lose a reading. QoS 2 would add handshake cost without changing that duplicate rule.
+The edge publishes readings with QoS 1 and keeps a buffer row until the backend acknowledges that the reading was saved. The backend already ignores a repeated `reading_id`, so at-least-once delivery is enough. QoS 0 could lose a reading. QoS 2 would add handshake cost without changing that duplicate rule.
 
 ## Why not blockchain
 

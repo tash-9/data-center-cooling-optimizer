@@ -26,7 +26,7 @@ The core backend is a modular monolith. Dependencies point downward only: presen
 | Concern | How it is applied |
 |---|---|
 | Availability | The edge stores every valid reading locally before publish, then replays the buffer after reconnect. A failed forecast falls back to the last reading |
-| Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The buffer is marked sent only after the broker acknowledges publish. Notification ignores a repeated `alert_id` and severity pair |
+| Reliability | Reading IDs are unique. A replayed reading is ignored by the backend. The edge keeps a reading until the backend acknowledges that it was saved. Notification ignores a repeated `alert_id` and severity pair |
 | Security | The gateway and the core both require a token except login and health. Passwords are stored hashed. Only an admin can change thresholds |
 | Scalability | Login state is in the token. Storage is behind repository interfaces. Prediction runs as its own process |
 | Dependency inversion | `EdgeService` depends on `ReadingBuffer`, not on SQLite |
