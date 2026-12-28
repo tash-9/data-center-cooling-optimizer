@@ -86,6 +86,9 @@ export class SqliteDatabase {
   constructor(filePath: string) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     this.conn = new DatabaseSync(filePath);
+    this.conn.exec("PRAGMA busy_timeout = 5000");
+    this.conn.exec("PRAGMA journal_mode = WAL");
+    this.conn.exec("PRAGMA synchronous = NORMAL");
     this.conn.exec(SCHEMA);
     const columns = this.conn.prepare("PRAGMA table_info(alerts)").all() as Array<{ name: string }>;
     if (!columns.some((column) => column.name === "status")) {

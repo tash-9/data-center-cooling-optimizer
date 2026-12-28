@@ -25,10 +25,18 @@ export class ReadingPipelineFacade {
     private readonly alerts: AlertService,
   ) {}
 
-  async ingest(reading: SensorReading): Promise<IngestResult> {
+  store(reading: SensorReading): { stored: boolean; duplicate: boolean; late: boolean } {
     const latestByTime = this.monitoring.recent(1, reading.nodeId)[0];
     const stored = this.monitoring.ingest(reading);
-    if (!stored) {
+    if (!stored) return { stored: false, duplicate: true, late: false };
+    metrics.readings_total += 1;
+    const late = Boolean(latestByTime && reading.recordedAt.getTime() < latestByTime.recordedAt.getTime());
+    return { stored: true, duplicate: false, late };
+  }
+
+  async ingest(reading: SensorReading): Promise<IngestResult> {
+    const saved = this.store(reading);
+    if (saved.duplicate) {
       return {
         stored: false,
         duplicate: true,
@@ -39,8 +47,7 @@ export class ReadingPipelineFacade {
         alert: null,
       };
     }
-    metrics.readings_total += 1;
-    if (latestByTime && reading.recordedAt.getTime() < latestByTime.recordedAt.getTime()) {
+    if (saved.late) {
       return {
         stored: true,
         duplicate: false,
@@ -51,6 +58,10 @@ export class ReadingPipelineFacade {
         alert: null,
       };
     }
+    return this.ingestStored(reading);
+  }
+
+  async ingestStored(reading: SensorReading): Promise<IngestResult> {
     const history = this.monitoring.temperatures(reading.nodeId);
     const prediction = await this.prediction.forecast(reading, history);
     metrics.predictions_total += 1;
