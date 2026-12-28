@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import mqtt from "mqtt";
+import { ackTopic, parseAck, ReadingAck } from "./mqttAck";
 import { MqttClientPort } from "./mqttClient";
 import { PUBLISH_TIMEOUT_MS, settleWithin } from "./timeout";
 
@@ -11,6 +12,8 @@ export interface EdgeMqttTls {
 export class MqttJsClient implements MqttClientPort {
   private client: mqtt.MqttClient | null = null;
   private connected = false;
+  private nodeId = "";
+  private ackHandler: ((ack: ReadingAck) => void) | null = null;
 
   constructor(
     private readonly username = "",
@@ -18,7 +21,12 @@ export class MqttJsClient implements MqttClientPort {
     private readonly tls: EdgeMqttTls = { enabled: false, caFile: "" },
   ) {}
 
+  onAck(handler: (ack: ReadingAck) => void): void {
+    this.ackHandler = handler;
+  }
+
   async connect(host: string, port: number, clientId: string): Promise<boolean> {
+    this.nodeId = clientId;
     if (!this.client) {
       const options: mqtt.IClientOptions = {
         clientId,
@@ -35,6 +43,17 @@ export class MqttJsClient implements MqttClientPort {
       this.client = mqtt.connect(`${this.tls.enabled ? "mqtts" : "mqtt"}://${host}:${port}`, options);
       this.client.on("connect", () => {
         this.connected = true;
+        this.client?.subscribe(ackTopic(this.nodeId), { qos: 1 }, (error) => {
+          if (error) console.error(`edge mqtt ack subscribe failed: ${error.message}`);
+        });
+      });
+      this.client.on("message", (_topic, payload) => {
+        const ack = parseAck(payload.toString());
+        if (!ack) {
+          console.error("edge dropped mqtt acknowledgement: invalid payload");
+          return;
+        }
+        this.ackHandler?.(ack);
       });
       this.client.on("reconnect", () => {
         this.connected = false;

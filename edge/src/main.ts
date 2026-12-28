@@ -29,13 +29,13 @@ async function main(): Promise<void> {
   const limits = loadAlarmLimits();
 
   const buffer = new SqliteBuffer(dbPath);
-  const manager = MqttConnectionManager.getInstance(
-    new MqttJsClient(username, password, { enabled: tlsEnabled, caFile }),
-  );
+  const mqttClient = new MqttJsClient(username, password, { enabled: tlsEnabled, caFile });
+  const manager = MqttConnectionManager.getInstance(mqttClient);
   const publisher = new LoggingPublisher(new RetryingPublisher(manager, 3));
-  await publisher.connect(host, port, nodeId);
   const alarm = new LocalAlarm(limits);
   const service = new EdgeService(buffer, publisher, topic, alarm);
+  mqttClient.onAck((ack) => service.handleAck(ack));
+  await publisher.connect(host, port, nodeId);
   const simulator = new RoomSimulator(nodeId);
 
   console.log(
@@ -49,8 +49,8 @@ async function main(): Promise<void> {
     try {
       const pendingBefore = buffer.pendingCount();
       const replayed = await service.replayPending();
-      if (replayed > 0 && buffer.pendingCount() === 0) {
-        console.log(`published pending=${pendingBefore} replayed=${replayed} state=${service.state.name}`);
+      if (replayed > 0) {
+        console.log(`published pending=${pendingBefore} replayed=${replayed} waiting_ack=${buffer.pendingCount()} state=${service.state.name}`);
       } else if (buffer.pendingCount() > 0) {
         console.log(`buffered pending=${buffer.pendingCount()} state=${service.state.name}`);
       }
