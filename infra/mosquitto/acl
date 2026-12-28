@@ -6,7 +6,10 @@ user backend
 topic read datacenter/room1/readings
 topic read datacenter/+/readings
 topic write datacenter/events/alert/raised
+topic write datacenter/events/reading/ack/+
 topic write healthcheck/ping
 
 user notification
 topic read datacenter/events/alert/raised
+
+pattern read datacenter/events/reading/ack/%c
