@@ -225,8 +225,10 @@ One operator team runs this broker and cloud store. A blockchain would add conse
 
 ## Known limits
 
+- Storage is SQLite. Concurrent writers wait up to 5 seconds, then the MQTT path retries a lock.
+- Sensor readings are simulated. The cooling report estimates energy from those readings. There is no measured energy saving.
+- Compose serves MQTT over TLS on port 8883. A local process that leaves `MQTT_TLS` unset still uses plain MQTT.
 - The alert normal-reading count lives in memory and resets when the backend restarts.
-- MQTT uses passwords and topic rules. The broker connection has no TLS.
 - The local edge alarm only writes a log and controls no cooling equipment. Its limits are separate from the dashboard thresholds.
 
 ## ADR-010 — Scale prediction out to three copies
@@ -363,6 +365,16 @@ One operator team runs this broker and cloud store. A blockchain would add conse
 
 **Consequences.** Normal forecasts still succeed. A hung call fails quickly. The API stays inside the gateway timeout.
 
+## ADR-021 — Retry a locked SQLite write and keep WAL
+
+**Status:** Accepted with MQTT recovery.
+
+**Context.** A diagnostic reader opened the same SQLite file during a large MQTT recovery. The backend treated `database is locked` as an invalid reading, acknowledged it as invalid, and dropped the reading.
+
+**Decision.** SQLite waits up to 5 seconds on a lock and uses WAL. A locked MQTT save is retried and is not acknowledged as invalid. The edge keeps the reading until the backend acknowledges that it was saved.
+
+**Consequences.** A short lock no longer drops a queued reading. Invalid payloads are still logged and acknowledged as invalid so the edge does not retry them forever.
+
 ## ATAM page
 
 The review looks at availability, performance, security, and modifiability.
@@ -371,14 +383,14 @@ The review looks at availability, performance, security, and modifiability.
 |---|---|---|---|
 | Availability | All three Prediction copies stop | Ingest stores the reading, labels the forecast `fallback`, and the breaker opens after three failures | Fallback is the last reading, not a live model result |
 | Availability | One Prediction copy stops | The remaining copies still answer | Docker DNS spreads calls; no extra proxy is required |
-| Performance | 40 ingest requests at concurrency 4 | About 41 requests/s, p95 129 ms, p99 173 ms, 0 errors | Gateway rate limit is 100 requests per user per minute |
+| Performance | 3,000 ingest requests at concurrency 8 | 195.16 requests/s, p50 34 ms, p95 72 ms, p99 123 ms, 0 errors, 0 fallbacks | Gateway rate limit is 100 requests per user per minute |
 | Security | A caller reaches Prediction or Notification without `SERVICE_KEY` | The service returns 401 | The key is a shared secret in `.env` |
-| Security | An MQTT client connects with no password | Mosquitto refuses the connection | MQTT has no TLS |
+| Security | An MQTT client connects with no password | Mosquitto refuses the connection | Compose uses TLS on 8883; a local unset `MQTT_TLS` stays plain |
 | Modifiability | A new temperature model is added | Factory Method and `PREDICTION_MODEL` choose it | An unknown model name returns 422 |
 
 Trade-off: availability of the cooling path stays ahead of a perfect forecast. The last-reading fallback keeps alerts moving when Prediction is down.
 
-Open limits: the three-normal-reading resolve count resets on backend restart. MQTT passwords are sent without TLS.
+Open limits: SQLite, simulated readings, estimated energy only, and the three-normal-reading resolve count resets on backend restart.
 
 ## Cumulative ADR index
 
@@ -402,3 +414,4 @@ Open limits: the three-normal-reading resolve count resets on backend restart. M
 - **ADR-018** Require a service key on Prediction and Notification.
 - **ADR-019** JSON logs with a trace id and a simple metrics page.
 - **ADR-020** Set the prediction timeout from measured latency.
+- **ADR-021** Retry a locked SQLite write; wait 5 seconds and use WAL.
