@@ -29,6 +29,9 @@ test("edge service works with in-memory buffer", async () => {
   const service = new EdgeService(new InMemoryBuffer(), publisher, "datacenter/room1/readings");
   assert.equal(await service.handleReading(reading("a1")), true);
   assert.equal(publisher.published[0][1].reading_id, "a1");
+  assert.equal(service.buffer.pendingCount(), 1);
+  service.handleAck({ reading_id: "a1", node_id: "edge-1", status: "saved" });
+  assert.equal(service.buffer.pendingCount(), 0);
 });
 
 test("offline edge keeps readings then replays", async () => {
@@ -42,6 +45,9 @@ test("offline edge keeps readings then replays", async () => {
   assert.equal(service.state.name, "offline");
   publisher.online = true;
   assert.equal(await service.replayPending(), 2);
+  assert.equal(buffer.pendingCount(), 2);
+  service.handleAck({ reading_id: "b1", node_id: "edge-1", status: "saved" });
+  service.handleAck({ reading_id: "b2", node_id: "edge-1", status: "duplicate" });
   assert.equal(buffer.pendingCount(), 0);
   assert.equal(service.state.name, "online");
 });
@@ -164,6 +170,55 @@ test("sqlite buffer replays oldest readings first", () => {
     buffer.pending().map((item) => item.reading_id),
     ["z-new", "a-old"],
   );
+});
+
+test("edge keeps a reading until acknowledgement and retries after timeout", async () => {
+  let now = 1_000;
+  const publisher = new FakePublisher();
+  const buffer = new InMemoryBuffer();
+  const service = new EdgeService(
+    buffer,
+    publisher,
+    "datacenter/room1/readings",
+    new LocalAlarm({ critC: 32, clearC: 30 }),
+    () => undefined,
+    50,
+    () => now,
+  );
+  assert.equal(await service.handleReading(reading("ack-1")), true);
+  assert.equal(publisher.published.length, 1);
+  assert.equal(buffer.pendingCount(), 1);
+  assert.equal(await service.replayPending(), 0);
+  now += 50;
+  assert.equal(await service.replayPending(), 1);
+  assert.equal(publisher.published.length, 2);
+  service.handleAck({ reading_id: "ack-1", node_id: "edge-1", status: "saved" });
+  assert.equal(buffer.pendingCount(), 0);
+});
+
+test("invalid acknowledgement is logged and not retried", async () => {
+  const logs: string[] = [];
+  const buffer = new InMemoryBuffer();
+  const service = new EdgeService(
+    buffer,
+    new FakePublisher(),
+    "datacenter/room1/readings",
+    new LocalAlarm({ critC: 32, clearC: 30 }),
+    (message) => logs.push(message),
+  );
+  await service.handleReading(reading("bad-ack"));
+  service.handleAck({ reading_id: "bad-ack", node_id: "edge-1", status: "invalid" });
+  assert.equal(buffer.pendingCount(), 0);
+  assert.deepEqual(logs, ["invalid bad-ack: backend rejected the reading"]);
+});
+
+test("sqlite buffer keeps an unacknowledged reading across reopen", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "edge-")), "edge.db");
+  const first = new SqliteBuffer(file);
+  first.save(reading("persist-ack"));
+  const second = new SqliteBuffer(file);
+  assert.equal(second.pendingCount(), 1);
+  assert.equal(second.pending()[0].reading_id, "persist-ack");
 });
 
 test("alarm runs before publish and logs only transitions", async () => {

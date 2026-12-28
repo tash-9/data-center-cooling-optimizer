@@ -7,6 +7,9 @@ import { detectSuddenRise } from "../src/application/anomaly_detection/detectors
 import { RecommendationService } from "../src/application/recommendation/service";
 import { loadConfig } from "../src/core/config";
 import { mqttBrokerUrl, mqttConnectOptions } from "../src/presentation/mqttOptions";
+import { ackTopic, idsFromBody, readingAck } from "../src/presentation/mqttAck";
+import { isTransientStorageError, retryTransient } from "../src/presentation/mqttStore";
+import { SqliteDatabase } from "../src/database/connection";
 import {
   InMemoryReadingRepository,
   InMemoryRecommendationRepository,
@@ -199,6 +202,48 @@ test("FR-06 a sudden-rise alert changes Maintain to Act early", () => {
 test("MQTT TLS options reject unauthorized certificates", () => {
   assert.equal(mqttBrokerUrl("mosquitto", 8883, true), "mqtts://mosquitto:8883");
   assert.throws(() => mqttConnectOptions("cloud-backend", "backend", "secret", false, { enabled: true, caFile: "" }));
+});
+
+test("MQTT acknowledgement names the node topic and keeps reading ids", () => {
+  assert.equal(ackTopic("edge-1"), "datacenter/events/reading/ack/edge-1");
+  assert.deepEqual(readingAck("r1", "edge-1", "saved"), {
+    reading_id: "r1",
+    node_id: "edge-1",
+    status: "saved",
+  });
+  assert.deepEqual(idsFromBody({ reading_id: "r2", node_id: "edge-2" }), {
+    readingId: "r2",
+    nodeId: "edge-2",
+  });
+  assert.equal(idsFromBody({ reading_id: "r3" }), null);
+});
+
+test("SQLite waits on a lock and uses WAL", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-wal-")), "cooling.db");
+  const db = new SqliteDatabase(file);
+  const timeout = db.conn.prepare("PRAGMA busy_timeout").get() as { timeout: number };
+  const journal = db.conn.prepare("PRAGMA journal_mode").get() as { journal_mode: string };
+  assert.equal(Number(timeout.timeout), 5000);
+  assert.equal(String(journal.journal_mode).toLowerCase(), "wal");
+});
+
+test("a locked database is retried and is not treated as an invalid reading", async () => {
+  assert.equal(isTransientStorageError(new Error("database is locked")), true);
+  assert.equal(isTransientStorageError(new Error("temperature_c is out of range")), false);
+  let attempts = 0;
+  const saved = await retryTransient(() => {
+    attempts += 1;
+    if (attempts < 3) throw new Error("database is locked");
+    return { stored: true };
+  }, async () => undefined);
+  assert.equal(attempts, 3);
+  assert.deepEqual(saved, { stored: true });
+  await assert.rejects(
+    () => retryTransient(() => {
+      throw new Error("temperature_c is out of range");
+    }, async () => undefined),
+    /out of range/,
+  );
 });
 
 test("FR-08 saved predictions survive a restart", async () => {
